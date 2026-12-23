@@ -1,0 +1,11 @@
+dataset,couche,pooling,AUC_val,EER_val_%,AUC_test,EER_test_%,Err_thr_val_test_%
+HQReenact,4,CLS,1.0,0.0,1.0,0.0,0.111
+HQReenact,4,patch_moy,1.0,0.0,1.0,0.0,0.0
+HQReenact,6,CLS,1.0,0.0,1.0,0.0,0.444
+HQReenact,6,patch_moy,1.0,0.0,1.0,0.0,0.222
+HQReenact,8,CLS,1.0,0.0,1.0,0.0,0.222
+HQReenact,8,patch_moy,1.0,0.0,1.0,0.0,0.222
+HQReenact,10,CLS,1.0,0.0,1.0,0.0,0.556
+HQReenact,10,patch_moy,1.0,0.667,1.0,0.333,0.111
+HQReenact,12,CLS,1.0,0.0,1.0,0.0,0.444
+HQReenact,12,patch_moy,0.999,1.111,1.0,1.333,1.556

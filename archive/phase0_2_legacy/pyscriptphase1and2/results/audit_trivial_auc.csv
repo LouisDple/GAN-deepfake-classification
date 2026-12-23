@@ -1,0 +1,10 @@
+dataset,test,auc
+HQReenact,mesure seule : mean,0.598
+HQReenact,mesure seule : std,0.789
+HQReenact,mesure seule : lap_var,0.981
+HQReenact,mesure seule : hf_ratio,0.924
+HQReenact,mesure seule : file_kb,0.529
+HQReenact,mesure seule : native_w,0.5
+HQReenact,mesure seule : native_h,0.5
+HQReenact,forêt : contenu seul (224 gris),0.989
+HQReenact,forêt : contenu + métadonnées fichier,0.998

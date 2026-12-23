@@ -1,0 +1,87 @@
+# Dataset & cross-generator protocol configuration for deepfake_gen.
+# All paths support ${ENV_VAR:default} expansion via deepfake_gen.utils.io.load_yaml_config.
+
+paths:
+  data_root: "${DFG_DATA_ROOT:data}"
+  runs_root: "${DFG_RUNS_ROOT:runs}"
+  shards_root: "${DFG_SHARDS_ROOT:shards}"
+  # Optional Phase 4 paired-training ablation (public FFHQ 256x256 real counterparts for train fakes only)
+  ffhq_256_root: "${DFG_FFHQ_ROOT:data/ffhq_256}"
+
+hqreenact:
+  version: "not_upscaled_256"
+  image_size: 224
+  seed: 42
+  active_subset: "dev"
+  subsets:
+    fast_debug:
+      n_fake_per_attack: 100
+      n_real_per_attack: 100
+      description: "1,200 images (~120 MB .tar) for rapid pipeline & Colab smoke checks"
+    dev:
+      n_fake_per_attack: 1000
+      n_real_per_attack: 1000
+      description: "12,000 stratified images (~1.2 GB .tar) imitating full ~70k HQReenact for all main experiments"
+    full:
+      n_fake_per_attack: null
+      n_real_per_attack: null
+      description: "All ~69,988 HQReenact images (~7.2 GB .tar) for optional final verification"
+  split_fractions:
+    train: 0.70
+    val: 0.15
+    test: 0.15
+  fake_root: "${DFG_DATA_ROOT:data}/datasetfake256/not_upscaled"
+  real_root: "${DFG_DATA_ROOT:data}/real_256"
+  attacks:
+    warping:
+      - name: "DaGAN"
+        fake_dir: "dagan"
+        real_dir: "DaGAN"
+      - name: "LIA"
+        fake_dir: "lia"
+        real_dir: "LIA"
+      - name: "MCNet"
+        fake_dir: "mcnet"
+        real_dir: "MCNET"
+      - name: "MRFA"
+        fake_dir: "mrfa"
+        real_dir: "MRFA"
+      - name: "TPSMM"
+        fake_dir: "tpsmm"
+        real_dir: "TPSMM"
+    latent:
+      - name: "HyperReenact"
+        fake_dir: "hyperreenact"
+        real_dir: "Hyperreenact"
+
+# Official cross-generator evaluation protocols (100% self-contained inside HQReenact)
+protocols:
+  one_to_five:
+    description: "6x6 transfer matrix (Ojha et al. protocol): train on 1 generator, test on the 5 unseen generators"
+    # Validation generator paired with each training generator for early stopping & threshold calibration
+    default_val_attack:
+      DaGAN: "TPSMM"
+      LIA: "DaGAN"
+      MCNet: "MRFA"
+      MRFA: "MCNet"
+      TPSMM: "DaGAN"
+      HyperReenact: "LIA"
+  nested_loao:
+    description: "Nested Leave-One-Attack-Out (4 train / 1 unseen val / 1 unseen test generator)"
+    val_attack_per_test:
+      DaGAN: "TPSMM"
+      LIA: "DaGAN"
+      MCNet: "MRFA"
+      MRFA: "MCNet"
+      TPSMM: "DaGAN"
+      HyperReenact: "LIA"
+  cross_family:
+    description: "Cross-architecture transfer between Warping (5 models) and Latent StyleGAN2 (HyperReenact)"
+    warping_to_latent:
+      train_attacks: ["DaGAN", "MCNet", "MRFA", "TPSMM"]
+      val_attacks: ["LIA"]
+      test_attacks: ["HyperReenact"]
+    latent_to_warping:
+      train_attacks: ["HyperReenact"]
+      val_attacks: ["LIA"]
+      test_attacks: ["DaGAN", "MCNet", "MRFA", "TPSMM"]

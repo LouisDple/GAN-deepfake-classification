@@ -1,0 +1,13 @@
+dataset,attack,label,n_images
+HQReenact,DaGAN,1,5832
+HQReenact,HyperReenact,1,5832
+HQReenact,LIA,1,5833
+HQReenact,MCNet,1,5831
+HQReenact,MRFA,1,5832
+HQReenact,TPSMM,1,5831
+HQReenact,real_dagan,0,5833
+HQReenact,real_hyperreenact,0,5833
+HQReenact,real_lia,0,5833
+HQReenact,real_mcnet,0,5833
+HQReenact,real_mrfa,0,5832
+HQReenact,real_tpsmm,0,5833

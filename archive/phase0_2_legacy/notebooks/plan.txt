@@ -1,0 +1,86 @@
+Plan de départ : amélioration de la classification sur HQReenact
+1. Ce que dit l'article (et ses points faibles)
+
+Dans les tableaux 2 et 3, les résultats intra-dataset sont quasi parfaits (D-EER de 0,03 % à 1,9 %), mais les résultats cross-dataset sont mauvais (30 à 48 % pour HQReenact → DFF/DF40). C'est le signe classique d'un modèle qui apprend des raccourcis (shortcuts) propres au dataset plutôt que de vraies traces de manipulation.
+
+Le pipeline de génération (section 3.1) montre un confondant probable :
+
+Les images bona fide sont les FFHQ originales en 1024×1024 PNG.
+Les images fake sont réduites à 224×224, passées dans l'attaque, puis ré-agrandies par GPEN1024 (un réseau de restauration de visage).
+
+Un classifieur peut donc détecter « passé par GPEN » plutôt que « reenactment ». Cela expliquerait le D-EER de 0,03 % en intra-dataset, et l'effondrement sur DF40 et DFF, qui n'ont pas cette signature. Les bona fide de DF40 (images vidéo compressées) et de DFF ont aussi une distribution très différente de FFHQ. C'est une hypothèse à tester en priorité.
+
+Les extracteurs de l'article (OpenCLIP, DINOv2) sont gelés, avec RF/SVC par-dessus. Il n'y a donc aucune adaptation au domaine de la falsification.
+
+2. Procédure de diagnostic (comprendre la variabilité)
+
+Étape 0 : protocole fixe. Reproduire les expériences 1 à 12, avec plusieurs graines. Rapporter l'AUC en plus de l'EER, et le taux d'erreur avec un seuil fixé sur le train. L'EER recalculé sur chaque jeu de test masque le décalage de calibration entre datasets.
+
+Étape 1 : tests de raccourcis.
+
+Contrôle « real restauré » : prendre des vraies images FFHQ, les réduire à 224, les agrandir avec GPEN1024, puis les ajouter comme classe réelle de contrôle. Si le détecteur les classe « fake », le raccourci est confirmé.
+Analyse fréquentielle : spectre FFT/DCT moyen réel vs fake (les upsamplers laissent des pics caractéristiques).
+Robustesse aux post-traitements : JPEG, flou, redimensionnement. Un détecteur qui s'effondre montre qu'il s'appuie sur des traces haute fréquence fragiles.
+Normalisation de la résolution : tout entraîner et tester à 224×224 (taille native de CLIP), pour neutraliser les différences de résolution.
+
+Étape 2 : analyse par attaque.
+
+EER par méthode (DaGAN, LIA, etc.), et leave-one-attack-out : entraîner sur 5 attaques, tester sur la 6e.
+Les attaques latentes (HyperReenact, basé StyleGAN2) et celles par warping (TPSMM, DaGAN) devraient se comporter différemment.
+
+Étape 3 : analyse des représentations.
+
+UMAP/t-SNE des embeddings colorés par label puis par dataset. Si les clusters suivent le dataset et non le label, le décalage de domaine domine.
+Linear probing couche par couche (le signal de falsification est souvent dans les couches intermédiaires, pas dans la sortie finale).
+Grad-CAM ou attention rollout : le modèle regarde-t-il le visage, ou le fond et les bords ?
+
+Étape 4 : décalage de domaine des vrais. Tester HQReenact fake contre DF40 real, et inversement, pour séparer l'effet « faux inconnus » de l'effet « vrais inconnus ».
+
+
+
+
+
+
+
+Plan d'implémentation sur portable (CPU)
+
+Principe clé : calculer les embeddings une seule fois, puis tout le reste est quasi instantané. On n'entraîne aucun réseau au début.
+
+Phase 0 : audit des données (½ journée)
+Compter les images par attaque, vérifier tailles, formats, modes de couleur.
+Calculer des statistiques simples réel vs fake : taille moyenne des fichiers, spectre FFT moyen.
+Test du « classifieur trivial » : si une régression logistique sur ces seules statistiques sépare déjà vrai/faux à plus de 90 %, il y a un raccourci à traiter avant tout.
+
+Phase 1 : sous-échantillon et cache d'embeddings (1 à 2 jours)
+Sous-ensemble équilibré, par exemple 500 images par attaque (donc 3 000 faux) et 3 000 vrais, avec une séparation train/val/test par sujet.
+Extraire les embeddings avec CLIP ViT-B/16 (OpenCLIP) et DINOv2-small ou base, en gardant aussi les sorties de plusieurs couches. Sauvegarder en .npy.
+Ordre de grandeur : quelques minutes à quelques dizaines de minutes sur CPU pour 6 000 images. Mesurez sur 100 images avant de lancer le reste.
+Faire la même chose sur un petit sous-ensemble de DF40 et de DFF (1 000 à 2 000 images chacun).
+
+Phase 2 : baselines et diagnostic (2 à 3 jours, sans réseau à entraîner)
+Régression logistique et SVC sur les embeddings : retrouver l'ordre de grandeur du tableau 2/3.
+Métriques : AUC, EER, erreur à seuil fixe.
+Résultats par attaque et leave-one-attack-out.
+UMAP (par label puis par dataset) et probing couche par couche.
+Comparer « vrais simples » contre « vrais appariés » (partie 2) : la différence mesure directement le raccourci.
+
+Phase 3 : amélioration légère (3 à 5 jours)
+Concaténation de couches intermédiaires, ensemble CLIP+DINOv2, calibration par domaine : tout cela se teste encore sur les embeddings mis en cache.
+Test de LN-tuning ou LoRA sur ViT-B/16 : possible sur CPU avec un petit sous-ensemble (quelques milliers d'images, peu d'époques), mais lent. Si c'est trop long, un GPU gratuit (Google Colab, Kaggle) pour cette seule phase est une solution raisonnable. L'architecture ViT-L/14 des articles est probablement trop lourde pour votre machine.
+
+Phase 4 : validation (2 jours)
+Entraîner sur HQReenact (version appariée), tester sur DF40 et DFF.
+Entraîner sur HQReenact + DF40, tester sur DFF et inversement.
+Les comparer au tableau 2/3 de l'article.
+Organisation du dépôt (pour la suite du code)
+data/            # images + listes train/val/test par sujet
+cache/           # embeddings .npy par modèle et par couche
+src/             # extraction, métriques (AUC, EER), probing, plots
+notebooks/       # diagnostics (UMAP, spectres, Grad-CAM)
+results/         # tableaux CSV, figures
+
+Critères de décision entre les phases
+Si le classifieur trivial de la phase 0 atteint un score élevé : corriger le prétraitement avant tout.
+Si « vrais appariés » fait chuter fortement l'accuracy intra-dataset : le raccourci existait, et le vrai score est celui-là.
+Si une couche intermédiaire bat la dernière couche en cross-dataset : l'adopter.
+Si ces pistes ne suffisent pas : passer à LN-tuning/LoRA.

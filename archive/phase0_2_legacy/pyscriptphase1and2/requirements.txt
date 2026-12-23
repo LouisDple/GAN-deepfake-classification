@@ -1,0 +1,11 @@
+# Windows, CPU uniquement. Installer d'abord PyTorch CPU :
+#   pip install torch torchvision --index-url https://download.pytorch.org/whl/cpu
+# puis :  pip install -r requirements.txt
+numpy
+pandas
+pillow
+scikit-learn
+matplotlib
+tqdm
+transformers
+umap-learn          # optionnel : UMAP en phase 2 (repli automatique sur t-SNE si absent)

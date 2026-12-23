@@ -1,0 +1,11 @@
+dataset,regime,test,auc
+HQReenact,vrais_simples,mesure seule : mean,0.602
+HQReenact,vrais_simples,mesure seule : std,0.784
+HQReenact,vrais_simples,mesure seule : lap_var,0.988
+HQReenact,vrais_simples,mesure seule : hf_ratio,0.952
+HQReenact,vrais_simples,forêt : contenu seul (224 gris),0.987
+HQReenact,vrais_apparies,mesure seule : mean,0.555
+HQReenact,vrais_apparies,mesure seule : std,0.644
+HQReenact,vrais_apparies,mesure seule : lap_var,0.575
+HQReenact,vrais_apparies,mesure seule : hf_ratio,0.711
+HQReenact,vrais_apparies,forêt : contenu seul (224 gris),0.788

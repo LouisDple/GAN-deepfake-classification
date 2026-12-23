@@ -1,11 +1,41 @@
-﻿# Environnements et cache Python
+# Python environments & caches
 venv/
 .venv/
 env/
 __pycache__/
-*.pyc
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.ruff_cache/
 .ipynb_checkpoints/
+build/
+dist/
 
-# Datasets et fichiers lourds (ajoute tes dossiers de données ici)
+# IDE & OS
+.vscode/
+.DS_Store
+Thumbs.db
+
+# Datasets, heavy archives, embeddings, checkpoints & run outputs
 data/
+runs/
+shards/
+cache/
+export_subset/
+archive/phase0_2_legacy/pyscriptphase1and2/cache/
+archive/phase0_2_legacy/pyscriptphase1and2/export_subset/
+archive/phase0_2_legacy/pyscriptphase1and2/venv/
+*.npy
+*.npz
+*.pt
+*.pth
+*.ckpt
+*.safetensors
+*.tar
+*.tar.gz
+*.zip
+*.lmdb
 *.png
+*.jpg
+*.jpeg
+*.webp

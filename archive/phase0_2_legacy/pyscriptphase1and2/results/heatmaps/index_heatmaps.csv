@@ -1,0 +1,9 @@
+fichier_figure,selection,image,label,attaque,lap_var,hf_ratio,P_trivial,CLIP_P_L4,CLIP_P_L12,CLIP_CAM_bord_L4_%,CLIP_CAM_bord_L12_%,DINO_P_L4,DINO_P_L12,DINO_CAM_bord_L4_%,DINO_CAM_bord_L12_%
+01_real_typique.png,Vrai typique (netteté médiane),60078.png,0,real_dagan,464.3,0.0156,0.02,0.0,0.001,61.8,55.9,0.0,0.015,72.7,77.5
+02_real_doux.png,"Vrai doux (netteté basse, cas difficile)",46349.png,0,real_tpsmm,175.5,0.0047,0.835,0.0,0.029,55.9,62.4,0.0,0.003,67.4,74.7
+03_fake_HyperReenact.png,Faux HyperReenact (cas frontière / le plus difficile),08100_to_01467.png,1,HyperReenact,2887.3,0.7723,0.995,0.998,0.982,68.5,64.9,0.996,0.999,55.1,55.9
+04_fake_LIA.png,Faux LIA (cas frontière / le plus difficile),51625_to_29577.png,1,LIA,87.5,0.0046,0.995,1.0,0.927,68.9,71.5,1.0,0.972,55.6,58.1
+05_fake_DaGAN.png,Faux DaGAN (aléatoire test),38918_to_04145.png,1,DaGAN,51.8,0.0062,1.0,1.0,1.0,67.7,80.4,1.0,1.0,53.4,55.6
+06_fake_MCNet.png,Faux MCNet (aléatoire test),61345_to_08395.png,1,MCNet,42.8,0.0039,1.0,1.0,1.0,71.7,81.2,1.0,1.0,53.7,61.0
+07_fake_MRFA.png,Faux MRFA (aléatoire test),69301_to_34499.png,1,MRFA,67.0,0.0088,0.965,1.0,1.0,71.7,80.4,1.0,1.0,57.0,57.4
+08_fake_TPSMM.png,Faux TPSMM (aléatoire test),21968_to_35701.png,1,TPSMM,52.1,0.0047,1.0,1.0,1.0,68.3,74.4,1.0,1.0,54.2,56.5

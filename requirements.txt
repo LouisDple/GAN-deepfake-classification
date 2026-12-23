@@ -1,0 +1,15 @@
+# Core scientific & I/O stack (also installed via `pip install -e .`)
+numpy>=1.26
+pandas>=2.1
+pillow>=10.0
+pyyaml>=6.0
+scikit-learn>=1.4
+tqdm>=4.66
+matplotlib>=3.8
+
+# Deep learning & foundation vision backbones (Colab Pro GPU)
+# On Google Colab, torch & torchvision are preinstalled with CUDA.
+open-clip-torch>=2.26
+timm>=1.0
+transformers>=4.44
+pytest>=8.0
