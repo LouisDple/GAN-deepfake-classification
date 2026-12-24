@@ -1,8 +1,69 @@
-"""Aligned face cropping (1.3x margin -> 224x224 PNG) and fast .tar shard packer for Colab Pro.
+"""Step 1.3 — Aligned Face Cropping (1.3x Margin -> 224x224 PNG) & Colab Pro .tar Shard Packer.
 
-Packing selected HQReenact subsets (default ``dev`` = 12,000 images, ~1.2 GB) into uncompressed
-``.tar`` shard(s) + ``manifest.csv`` allows 10–15 second extraction to local ``/content/`` SSD
-on Google Colab Pro (avoiding slow Google Drive FUSE random reads over thousands of PNGs).
+================================================================================
+PURPOSE IN THE CROSS-GENERATOR PIPELINE (STEP 1)
+================================================================================
+1. **Optional Aligned Face Cropping (``--face-crop``, GenD Sec. 3.2):**
+   Phase 2 Patch-CAM diagnostics showed 55–81% of frozen ViT attention landed on
+   background borders. Applying a centered aligned ``1.3x`` face crop resized to
+   ``224x224`` PNG strips ~43% of peripheral background while preserving the full
+   face, chin, and forehead.
+2. **Fast Uncompressed ``.tar`` Shards for Google Colab Pro (10–15s Unpack):**
+   Reading tens of thousands of PNGs directly over Google Drive FUSE bottlenecks
+   every training epoch. Packing the selected subset (``dev`` = 12,000 images:
+   ~770 MB cropped or ~1.2 GB raw) into uncompressed ``.tar`` shard(s) + standalone
+   and embedded ``manifest.csv`` lets Colab Pro extract everything onto local
+   ``/content/datasets/`` SSD in 10–15 seconds. (Uncompressed ``.tar`` is deliberate:
+   PNGs are already compressed, so gzip wastes minutes without shrinking size.)
+
+================================================================================
+WHERE TO RUN (LOCAL CPU vs. GOOGLE COLAB PRO)
+================================================================================
+- **LOCAL LINUX CPU (Recommended for ``fast_debug`` and ``dev``):**
+  - ``fast_debug`` (1,200 images): ~2s raw / ~25s with ``--face-crop`` (~77 MB).
+  - ``dev`` (12,000 images): ~15–25s raw (~1.2 GB) / ~4 min with ``--face-crop`` (~770 MB).
+  - ``full`` (~69,988 images): ~7.2 GB raw / ~20+ min cropped — only run if you
+    need optional final full-dataset verification and have sufficient Drive space.
+- **GOOGLE COLAB PRO (Unpacking):**
+  Upload the output folder to Google Drive (e.g. ``/MyDrive/sy23_gend/shards/``),
+  then unpack onto local Colab SSD at session start::
+
+      !mkdir -p /content/datasets
+      !for f in /content/drive/MyDrive/sy23_gend/shards/step01_hqreenact_dev*/*.tar; do tar -xf "$f" -C /content/datasets; done
+
+================================================================================
+HOW TO EXECUTE IN YOUR UBUNTU TERMINAL
+================================================================================
+Run ``source .venv/bin/activate`` once in your terminal, then:
+
+1. Pack default ``dev`` (12,000 images) WITH 1.3x aligned face crop -> 224x224 PNG:
+     python3 src/deepfake_gen/step01_data_preparation/s03_face_crop_and_pack_colab_tar_shards.py --subset dev --face-crop --check-stats
+
+2. Pack default ``dev`` WITHOUT cropping (raw 256x256 PNG bytes, ultra-fast):
+     python3 src/deepfake_gen/step01_data_preparation/s03_face_crop_and_pack_colab_tar_shards.py --subset dev
+
+3. Pack into multiple smaller shards (e.g. 4,000 images per ``.tar``):
+     python3 src/deepfake_gen/step01_data_preparation/s03_face_crop_and_pack_colab_tar_shards.py --subset dev --face-crop --images-per-shard 4000
+
+(Or run the full Step 1 pipeline with: ``python3 run_step01.py --subset dev --face-crop``)
+
+================================================================================
+CLI OPTIONS
+================================================================================
+  --config PATH             Datasets YAML config (default: configs/datasets.yaml)
+  --subset NAME             Preset: fast_debug | dev (default) | full
+  --manifest PATH           Optional pre-built manifest CSV to pack (skips rescanning)
+  --output-dir PATH         Destination directory for .tar shard(s) + manifest.csv
+                            (default: shards/step01_hqreenact_<subset>_[raw_256|facecrop_1p3x_224])
+  --face-crop               Apply 1.3x aligned face crop -> 224x224 PNG (default: off)
+  --crop-margin FLOAT       Square bbox expansion factor (default: 1.3)
+  --image-size INT          Output square PNG size when --face-crop is set (default: 224)
+  --detector NAME           Face bbox backend: ffhq_aligned (default) | auto | mtcnn | opencv
+  --images-per-shard INT    Max images per .tar shard (0 = single .tar file)
+  --seed INT                Random seed override
+  --paired                  Include paired FFHQ train reals from DFG_FFHQ_ROOT
+  --paired-ffhq-root PATH   Explicit FFHQ 256x256 directory for paired train mode
+  --check-stats             Save representativeness JSON alongside the packed shards
 """
 
 from __future__ import annotations
@@ -18,7 +79,7 @@ import pandas as pd
 from PIL import Image
 from tqdm import tqdm
 
-from deepfake_gen.data.manifest import (
+from deepfake_gen.step01_data_preparation.s01_build_zero_leakage_manifest_and_protocols import (
     build_subset_manifest,
     check_subset_representativeness,
     format_representativeness_report,
@@ -28,9 +89,14 @@ from deepfake_gen.data.manifest import (
 )
 from deepfake_gen.utils.io import load_yaml_config, resolve_repo_root
 
-# Canonical FFHQ-aligned face bounding box in normalized [0, 1] image coordinates.
-# With margin=1.3 this produces a centered ~0.754x square crop removing ~43% background area.
+# Canonical FFHQ-aligned face bounding box in normalized [0, 1] coordinates.
+# With margin=1.3 this yields a centered ~0.754x square crop removing ~43% background area.
 _FFHQ_ALIGNED_BOX_NORM: tuple[float, float, float, float] = (0.22, 0.22, 0.78, 0.80)
+
+
+# ==============================================================================
+# 1. Aligned Face Bounding-Box Expansion & Cropping (1.3x Margin -> 224x224)
+# ==============================================================================
 
 
 def expand_face_bbox(
@@ -56,7 +122,7 @@ def expand_face_bbox(
     right = cx + half
     bottom = cy + half
 
-    # Shift back inside [0, width] x [0, height] while preserving exact square side length.
+    # Shift back inside [0, width] x [0, height] so square aspect ratio is never distorted.
     if left < 0.0:
         right -= left
         left = 0.0
@@ -108,7 +174,6 @@ def _detect_bbox_opencv(img: Image.Image) -> tuple[float, float, float, float] |
     faces = cascade.detectMultiScale(gray, scaleFactor=1.1, minNeighbors=4, minSize=(32, 32))
     if len(faces) == 0:
         return None
-    # Select largest detected face.
     x, y, w, h = max(faces, key=lambda b: int(b[2]) * int(b[3]))
     return (float(x), float(y), float(x + w), float(y + h))
 
@@ -166,6 +231,11 @@ def crop_face_image(
     return cropped
 
 
+# ==============================================================================
+# 2. Uncompressed .tar Shard Packer & Safe Unpacker
+# ==============================================================================
+
+
 def _resolve_source_path(path_str: str, root_dir: Path | None) -> Path:
     p = Path(path_str)
     if p.is_absolute() or p.exists():
@@ -178,6 +248,7 @@ def _resolve_source_path(path_str: str, root_dir: Path | None) -> Path:
 
 
 def _archive_member_path(row: Any, force_png: bool = False) -> str:
+    """Build a collision-free POSIX archive path: ``<split>/<fake|real|paired_real>/<attack>/<file>``."""
     src_name = Path(str(row.path)).name
     if force_png:
         src_name = f"{Path(src_name).stem}.png"
@@ -209,12 +280,7 @@ def pack_subset_to_tar_shards(
     root_dir: str | Path | None = None,
     show_progress: bool = False,
 ) -> dict[str, Any]:
-    """Pack manifest images into uncompressed ``.tar`` shard(s) + standalone ``manifest.csv``.
-
-    When ``face_crop=True``, each image is cropped with ``crop_margin`` (default 1.3x) and saved
-    as ``image_size x image_size`` PNG inside the archive. When ``face_crop=False``, raw image
-    bytes are streamed directly without re-encoding for maximum speed.
-    """
+    """Pack manifest images into uncompressed ``.tar`` shard(s) + standalone/embedded ``manifest.csv``."""
     verify_zero_subject_leakage(manifest_df)
     out_dir = Path(output_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -250,7 +316,7 @@ def pack_subset_to_tar_shards(
     shard_infos: list[dict[str, Any]] = []
     shard_paths: list[Path] = []
 
-    iterator_total = tqdm(
+    pbar = tqdm(
         total=n_total,
         desc=f"Packing {subset_name} ({'crop 224' if face_crop else 'raw'})",
         unit="img",
@@ -264,6 +330,7 @@ def pack_subset_to_tar_shards(
             shard_path = out_dir / s_name
             shard_paths.append(shard_path)
 
+            # Uncompressed .tar ("w") avoids wasting CPU decompressing already-compressed PNGs.
             with tarfile.open(shard_path, mode="w") as tf:
                 if s_idx == 0:
                     _add_bytes_to_tar(tf, "manifest.csv", manifest_bytes)
@@ -288,7 +355,7 @@ def pack_subset_to_tar_shards(
                     else:
                         tf.add(src_path, arcname=arcname, recursive=False)
 
-                    iterator_total.update(1)
+                    pbar.update(1)
 
             size_bytes = shard_path.stat().st_size
             shard_infos.append(
@@ -301,7 +368,7 @@ def pack_subset_to_tar_shards(
                 }
             )
     finally:
-        iterator_total.close()
+        pbar.close()
 
     total_bytes = sum(item["size_bytes"] for item in shard_infos)
     metadata = {
@@ -335,7 +402,7 @@ def unpack_tar_shards(
     shard_paths: Sequence[str | Path],
     dest_dir: str | Path,
 ) -> Path:
-    """Safely extract one or more ``.tar`` shards into ``dest_dir`` (e.g. ``/content/datasets``)."""
+    """Safely extract ``.tar`` shard(s) into ``dest_dir`` (rejecting any path-traversal members)."""
     dest = Path(dest_dir).resolve()
     dest.mkdir(parents=True, exist_ok=True)
 
@@ -350,9 +417,14 @@ def unpack_tar_shards(
     return dest / "manifest.csv"
 
 
+# ==============================================================================
+# 3. CLI Entrypoint
+# ==============================================================================
+
+
 def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(
-        description="Optionally apply 1.3x aligned face cropping (224x224 PNG) and pack HQReenact into .tar shard(s)."
+        description="Step 1.3: Optionally apply 1.3x aligned face crop (224x224 PNG) & pack .tar shards for Colab Pro."
     )
     parser.add_argument(
         "--config",
@@ -363,17 +435,17 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         "--subset",
         choices=["fast_debug", "dev", "full"],
         default="dev",
-        help="Stratified subset preset to pack (default: dev = 12,000 images, ~1.2 GB).",
+        help="Stratified subset preset to pack (default: dev = 12,000 images, ~1.2 GB raw).",
     )
     parser.add_argument(
         "--manifest",
         default=None,
-        help="Optional existing manifest CSV to pack (otherwise generated from --subset).",
+        help="Optional existing manifest CSV to pack (otherwise built from --subset).",
     )
     parser.add_argument(
         "--output-dir",
         default=None,
-        help="Output directory for .tar shard(s) and manifest.csv (default: shards/hqreenact_<subset>).",
+        help="Output folder for .tar shard(s) + manifest.csv.",
     )
     parser.add_argument(
         "--face-crop",
@@ -440,17 +512,22 @@ def main(argv: list[str] | None = None) -> None:
             config=cfg,
         )
 
-    suffix = f"{args.subset}_crop{args.image_size}" if args.face_crop else args.subset
+    margin_tag = str(args.crop_margin).replace(".", "p")
+    variant_tag = (
+        f"{args.subset}_facecrop_{margin_tag}x_{args.image_size}"
+        if args.face_crop
+        else f"{args.subset}_raw_256"
+    )
     out_dir = (
         Path(args.output_dir)
         if args.output_dir
-        else Path(cfg["paths"]["shards_root"]) / f"hqreenact_{suffix}"
+        else Path(cfg["paths"]["shards_root"]) / f"step01_hqreenact_{variant_tag}"
     )
 
     result = pack_subset_to_tar_shards(
         manifest_df=subset_df,
         output_dir=out_dir,
-        subset_name=suffix,
+        subset_name=variant_tag,
         face_crop=args.face_crop,
         crop_margin=args.crop_margin,
         image_size=args.image_size,
@@ -460,10 +537,14 @@ def main(argv: list[str] | None = None) -> None:
     )
 
     print(
-        f"[OK] Packed {result['num_images']} images into {len(result['shard_paths'])} shard(s) "
+        f"[Step 1.3 OK] Packed {result['num_images']} images into {len(result['shard_paths'])} shard(s) "
         f"({result['metadata']['total_mb']:.2f} MB) -> {out_dir}"
     )
-    print(f"[OK] Standalone manifest: {result['manifest_path']}")
+    print(f"[Step 1.3 OK] Standalone manifest: {result['manifest_path']}")
+    print(
+        "  [Colab Pro Hint] Upload the .tar shard(s) to Google Drive, then unpack to /content/ SSD:\n"
+        f"    !mkdir -p /content/datasets && tar -xf /content/drive/MyDrive/sy23_gend/shards/{out_dir.name}/hqreenact_*.tar -C /content/datasets"
+    )
 
     if args.check_stats and full_df is not None:
         report = check_subset_representativeness(

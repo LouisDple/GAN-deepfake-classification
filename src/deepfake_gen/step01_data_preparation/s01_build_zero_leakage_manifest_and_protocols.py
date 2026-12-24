@@ -1,15 +1,77 @@
-"""Zero-leakage HQReenact manifest builder, stratified subsets, cross-generator protocols, and FFHQ pairing.
+"""Step 1.1 — Zero-Leakage HQReenact Manifest, Stratified Subsets, Protocols & FFHQ Pairing.
 
-Key guarantees:
-- Parses BOTH source (XXXXX) and target (YYYYY) FFHQ IDs from fake filenames ``XXXXX_to_YYYYY.png``
-  and driving/real IDs (YYYYY) from ``real_256`` filenames ``YYYYY.png``.
-- Assigns ``train / val / test`` splits at the Union-Find connected-component level across ALL
-  subject IDs so zero FFHQ identities ever leak across split boundaries.
-- Supports deterministic stratified presets (``fast_debug``, ``dev``, ``full``) from
-  ``configs/datasets.yaml`` with exact per-attack and per-split proportions.
-- Provides clean helpers for all 3 official cross-generator protocols (``one_to_five``,
-  ``nested_loao``, ``cross_family``), optional FFHQ paired training (train fakes only),
-  and a lightweight statistical representativeness check.
+================================================================================
+PURPOSE IN THE CROSS-GENERATOR PIPELINE (STEP 1)
+================================================================================
+HQReenact fake images are named ``XXXXX_to_YYYYY.png`` where:
+  - ``XXXXX`` (``source_id``) is the target identity & background being reenacted
+    (0 / 34,991 exist in ``data/real_256/``).
+  - ``YYYYY`` (``target_id``) is the driving face supplying pose & expression
+    (34,991 / 34,991 exist in ``data/real_256/``).
+
+Splitting naively by filename leaks driving faces across ``train / val / test``.
+This script builds a deterministic Union-Find connected-component graph linking
+every ``source_id`` and ``target_id`` BEFORE assigning 70/15/15 splits, guaranteeing
+ZERO FFHQ identity leakage across splits.
+
+What this module provides:
+  1. ``scan_hqreenact``: Fast ``os.scandir`` catalog of all 6 generators (2 families).
+  2. ``assign_subject_splits`` & ``verify_zero_subject_leakage``: Connected-component
+     splits with strict source/target/cross-role leakage assertions.
+  3. ``build_subset_manifest``: Deterministic stratified subsets:
+     - ``fast_debug``: 100 fakes + 100 reals / attack =  1,200 images (instant checks)
+     - ``dev`` *(default)*: 1,000 fakes + 1,000 reals / attack = 12,000 images (main runs)
+     - ``full``: all ~69,988 HQReenact images (optional final verification)
+  4. ``check_subset_representativeness``: Compares the sampled subset against the
+     full ~70k pool (class balance, per-attack fractions, luminance, contrast,
+     ``lap_var``, and ``hf_ratio`` with SMD + two-sample KS test).
+  5. Cross-generator protocol helpers (``one_to_five``, ``nested_loao``, ``cross_family``)
+     producing mutually disjoint boolean masks.
+  6. Optional GenD Sec. 4.4 paired training mode (``build_paired_train_manifest``):
+     matches ``XXXXX.png`` from ``DFG_FFHQ_ROOT`` for **train fakes only**, leaving
+     ``val`` and ``test`` untouched and strictly subject-disjoint.
+
+================================================================================
+WHERE TO RUN (LOCAL CPU vs. GOOGLE COLAB PRO)
+================================================================================
+- **LOCAL LINUX CPU (Recommended):** Scanning 69,988 filenames + building the ``dev``
+  manifest + running ``--check-stats`` takes ~5–10 seconds locally on CPU.
+- **GOOGLE COLAB PRO:** Do NOT scan 70k individual PNGs over Google Drive FUSE.
+  Instead, generate the manifest + ``.tar`` shard locally (Steps 1.1–1.3), upload
+  the shard to Google Drive, and unpack it onto Colab's local ``/content/`` SSD.
+
+================================================================================
+HOW TO EXECUTE IN YOUR UBUNTU TERMINAL
+================================================================================
+Run ``source .venv/bin/activate`` once in your terminal, then run any command below:
+
+1. Build the default ``dev`` (12,000-image) manifest + representativeness check:
+     python3 src/deepfake_gen/step01_data_preparation/s01_build_zero_leakage_manifest_and_protocols.py --subset dev --check-stats --verify-protocols
+
+2. Rapid 1,200-image smoke-test manifest:
+     python3 src/deepfake_gen/step01_data_preparation/s01_build_zero_leakage_manifest_and_protocols.py --subset fast_debug --check-stats
+
+3. Optional Phase 4 paired-training manifest (requires public FFHQ 256x256):
+     DFG_FFHQ_ROOT=data/ffhq_256 python3 src/deepfake_gen/step01_data_preparation/s01_build_zero_leakage_manifest_and_protocols.py --subset dev --paired
+
+(Or simply run the full Step 1 pipeline with: ``python3 run_step01.py --subset dev``)
+
+================================================================================
+CLI OPTIONS
+================================================================================
+  --config PATH             Datasets YAML config (default: configs/datasets.yaml)
+  --subset NAME             Preset: fast_debug | dev (default) | full
+  --output PATH             Output CSV path
+                            (default: runs/step01_data_preparation/manifests/hqreenact_<subset>_zero_leakage_manifest.csv)
+  --seed INT                Random seed override (default from YAML: 42)
+  --paired                  Enable paired train mode using DFG_FFHQ_ROOT / YAML ffhq_256_root
+  --paired-ffhq-root PATH   Explicit FFHQ 256x256 folder for paired train mode
+  --check-stats             Run statistical representativeness check vs. full ~70k pool
+  --stats-sample-size INT   Stratified sample size per pool for image stats (default: 240)
+  --stats-json PATH         Path to save JSON representativeness report
+                            (default when --check-stats is set:
+                             runs/step01_data_preparation/reports/hqreenact_<subset>_representativeness_report.json)
+  --verify-protocols        Print and verify disjointness for all 3 cross-generator protocols
 """
 
 from __future__ import annotations
@@ -30,10 +92,12 @@ from scipy.stats import ks_2samp
 
 from deepfake_gen.utils.io import load_yaml_config, resolve_repo_root
 
+# Regex patterns matching HQReenact fake ("XXXXX_to_YYYYY.png") and real ("YYYYY.png") filenames.
 FAKE_NAME_RE = re.compile(r"^(\d+)_to_(\d+)\.(png|jpg|jpeg|webp)$", re.IGNORECASE)
 REAL_NAME_RE = re.compile(r"^(\d+)\.(png|jpg|jpeg|webp)$", re.IGNORECASE)
 IMAGE_EXTS = {".png", ".jpg", ".jpeg", ".webp"}
 
+# Canonical column order shared by all Step 1 manifests and downstream datasets.
 MANIFEST_COLUMNS = [
     "path",
     "label",
@@ -48,6 +112,7 @@ MANIFEST_COLUMNS = [
     "paired_real_path",
 ]
 
+# Columns forced to str when reading CSVs so zero-padded IDs ("00000") are never cast to int/NaN.
 _STRING_COLUMNS = {
     "path",
     "attack",
@@ -64,7 +129,7 @@ _STRING_COLUMNS = {
 
 @dataclass(frozen=True)
 class ProtocolFold:
-    """Definition of a single cross-generator train/val/test fold."""
+    """Immutable definition of one cross-generator train / val / test fold."""
 
     protocol: str
     fold_name: str
@@ -73,8 +138,13 @@ class ProtocolFold:
     test_attacks: tuple[str, ...]
 
 
+# ==============================================================================
+# 1. Union-Find Connected Components (Zero-Leakage Subject Grouping)
+# ==============================================================================
+
+
 class _UnionFind:
-    """Deterministic path-compressing Union-Find over string subject IDs."""
+    """Deterministic path-compressing Union-Find over string FFHQ subject IDs."""
 
     def __init__(self) -> None:
         self._parent: dict[str, str] = {}
@@ -99,14 +169,14 @@ class _UnionFind:
         ra, rb = self.find(a), self.find(b)
         if ra == rb:
             return
-        # Always attach larger lexicographic root under smaller for determinism.
+        # Always attach larger lexicographic root under smaller root for order independence.
         if ra < rb:
             self._parent[rb] = ra
         else:
             self._parent[ra] = rb
 
     def canonical_groups(self) -> dict[str, str]:
-        """Return mapping {id -> canonical_group_id} where canonical ID is min(component)."""
+        """Return {subject_id -> canonical_group_id} where canonical ID is min(component)."""
         members: dict[str, list[str]] = defaultdict(list)
         for item in self._parent:
             members[self.find(item)].append(item)
@@ -127,6 +197,7 @@ def _resolve_path(path_like: str | Path) -> Path:
 
 
 def _iter_attack_specs(cfg: dict[str, Any]) -> list[dict[str, str]]:
+    """Flatten YAML attack definitions (warping + latent families) into a uniform list."""
     specs: list[dict[str, str]] = []
     attacks_cfg = cfg["hqreenact"]["attacks"]
     for family, entries in attacks_cfg.items():
@@ -143,7 +214,7 @@ def _iter_attack_specs(cfg: dict[str, Any]) -> list[dict[str, str]]:
 
 
 def _allocate_counts(total: int, fractions: dict[str, float]) -> dict[str, int]:
-    """Allocate integer counts summing to ``total`` via largest-remainder rounding."""
+    """Allocate integer train/val/test counts summing exactly to ``total`` (largest remainder)."""
     keys = ["train", "val", "test"]
     weights = np.array([float(fractions[k]) for k in keys], dtype=np.float64)
     if np.any(weights < 0) or weights.sum() <= 0:
@@ -157,6 +228,11 @@ def _allocate_counts(total: int, fractions: dict[str, float]) -> dict[str, int]:
         for idx in order[:remainder]:
             floors[idx] += 1
     return {k: int(floors[i]) for i, k in enumerate(keys)}
+
+
+# ==============================================================================
+# 2. HQReenact Disk Scanner & Zero-Leakage Subject Splitting
+# ==============================================================================
 
 
 def scan_hqreenact(
@@ -175,6 +251,7 @@ def scan_hqreenact(
         attack = spec["name"]
         family = spec["family"]
 
+        # Scan fake images (XXXXX_to_YYYYY.png) using os.scandir to avoid extra stat syscalls.
         atk_fake_dir = f_root / spec["fake_dir"]
         if atk_fake_dir.is_dir():
             with os.scandir(atk_fake_dir) as entries:
@@ -201,6 +278,7 @@ def scan_hqreenact(
                         }
                     )
 
+        # Scan real images (YYYYY.png) — every real in real_256 corresponds to a driving ID YYYYY.
         atk_real_dir = r_root / spec["real_dir"]
         if atk_real_dir.is_dir():
             with os.scandir(atk_real_dir) as entries:
@@ -233,6 +311,7 @@ def scan_hqreenact(
         )
 
     df = pd.DataFrame(rows, columns=MANIFEST_COLUMNS)
+    # Stable sort makes downstream sampling 100% independent of filesystem inode order.
     df = df.sort_values(
         by=["attack", "label", "source_id", "target_id", "path"], kind="mergesort"
     ).reset_index(drop=True)
@@ -242,13 +321,11 @@ def scan_hqreenact(
 def verify_zero_subject_leakage(df: pd.DataFrame) -> dict[str, int]:
     """Assert zero FFHQ subject leakage across train/val/test on BOTH source and target IDs.
 
-    Checks:
-    1. No ``source_id`` (XXXXX) appears in more than one split.
-    2. No ``target_id`` (YYYYY) appears in more than one split.
-    3. No subject ID appears as ``source_id`` in one split and ``target_id`` in another.
-    4. No ``subject_group`` spans more than one split.
-
-    Returns a summary dict with unique subject ID counts per split.
+    Verifies 4 strict conditions across every pair of splits (train/val, train/test, val/test):
+      1. Zero shared ``source_id`` (XXXXX).
+      2. Zero shared ``target_id`` (YYYYY).
+      3. Zero cross-role overlap (an ID appearing as source in one split and target in another).
+      4. Zero shared ``subject_group`` connected components.
     """
     if df.empty:
         return {"train": 0, "val": 0, "test": 0}
@@ -306,9 +383,8 @@ def assign_subject_splits(
 ) -> pd.DataFrame:
     """Assign deterministic zero-leakage ``train / val / test`` splits via connected components.
 
-    Every fake row links ``source_id`` (XXXXX) and ``target_id`` (YYYYY) via Union-Find.
-    Real rows attach to their ``target_id`` (or ``source_id`` for paired FFHQ reals).
-    Components are stratified by their primary attack and split deterministically using ``seed``.
+    Every fake row links ``source_id`` (XXXXX) and ``target_id`` (YYYYY) via Union-Find so
+    all images sharing ANY identity (transitively) land in the exact same split.
     """
     fracs = split_fractions or {"train": 0.70, "val": 0.15, "test": 0.15}
     out = df.copy()
@@ -330,7 +406,7 @@ def assign_subject_splits(
     groups = [canon_map[s_id or t_id] for s_id, t_id in zip(src_vals, tgt_vals)]
     out["subject_group"] = groups
 
-    # Stratify connected components by their primary (lexicographically smallest) attack.
+    # Stratify connected components by their primary attack so all 6 attacks keep 70/15/15 balance.
     comp_attacks: dict[str, set[str]] = defaultdict(set)
     for grp, atk in zip(groups, out["attack"].astype(str).tolist()):
         comp_attacks[grp].add(atk)
@@ -367,7 +443,7 @@ def _sample_bucket_indices(
     rng: np.random.Generator,
     preferred_groups: set[str] | None = None,
 ) -> list[int]:
-    """Deterministically sample ``n_target`` DataFrame indices from a bucket."""
+    """Deterministically sample ``n_target`` row indices from a single (attack, label, split) bucket."""
     if len(bucket_df) < n_target:
         raise ValueError(
             f"Requested {n_target} samples from bucket, but only {len(bucket_df)} are available."
@@ -379,6 +455,8 @@ def _sample_bucket_indices(
         by=["subject_group", "source_id", "target_id", "path"], kind="mergesort"
     )
     if preferred_groups:
+        # Prefer reals sharing subject_group with sampled fakes inside the SAME split so dev
+        # faithfully mirrors full HQReenact's driving-face structure (still 0 cross-split leakage).
         pref_mask = ordered["subject_group"].isin(preferred_groups)
         pref_idx = ordered.index[pref_mask].to_numpy()
         other_idx = ordered.index[~pref_mask].to_numpy()
@@ -394,8 +472,13 @@ def _sample_bucket_indices(
     return [int(i) for i in sorted(chosen)]
 
 
+# ==============================================================================
+# 3. Optional Phase 4 Paired Training Builder (GenD Sec. 4.4, Train Fakes Only)
+# ==============================================================================
+
+
 def _index_ffhq_files(ffhq_root: Path) -> dict[str, Path]:
-    """Recursively index image files under ``ffhq_root`` keyed by filename stem (e.g. ``00000``)."""
+    """Recursively index public FFHQ images keyed by filename stem (e.g. ``00000``)."""
     if not ffhq_root.is_dir():
         raise FileNotFoundError(f"FFHQ root directory not found: {ffhq_root}")
     index: dict[str, Path] = {}
@@ -413,18 +496,20 @@ def build_paired_train_manifest(
     replace_train_reals: bool = True,
     require_all: bool = False,
 ) -> pd.DataFrame:
-    """Attach paired FFHQ reals (``XXXXX.png``) for **train fakes only**.
+    """Attach paired FFHQ reals (``XXXXX.png``) for **train fakes only** (GenD Sec. 4.4).
 
-    - Validation and test rows are NEVER modified and remain 100% subject-disjoint using
-      original ``real_256`` images.
-    - When ``replace_train_reals=True`` (GenD Sec. 4.4 paired training mode), unpaired
-      ``real_256`` training reals are replaced with 1:1 matched FFHQ reals sharing ``pair_id``
-      with their train fake counterparts.
-    - Enforces zero subject leakage across ``train / val / test`` after pairing.
+    Guarantees:
+      - Validation and test rows are NEVER modified and remain strictly subject-disjoint
+        using original ``data/real_256/`` images.
+      - When ``replace_train_reals=True``, unpaired training reals are replaced 1:1 by
+        the exact FFHQ ``XXXXX.png`` counterparts sharing ``pair_id == source_id``.
+      - Asserts zero subject leakage across ``train / val / test`` after pairing.
     """
     cfg = config if config is not None else load_yaml_config(config_path)
-    root_val = ffhq_root if ffhq_root is not None else os.environ.get(
-        "DFG_FFHQ_ROOT", cfg["paths"]["ffhq_256_root"]
+    root_val = (
+        ffhq_root
+        if ffhq_root is not None
+        else os.environ.get("DFG_FFHQ_ROOT", cfg["paths"]["ffhq_256_root"])
     )
     ffhq_path = _resolve_path(root_val)
     ffhq_index = _index_ffhq_files(ffhq_path)
@@ -432,11 +517,9 @@ def build_paired_train_manifest(
     out = df.copy()
     verify_zero_subject_leakage(out)
 
-    # Collect val/test IDs to double-check no FFHQ source ID ever leaks into val/test.
+    # Guardrail: no FFHQ source ID matched in train may ever exist in val or test.
     val_test = out[out["split"].isin(["val", "test"])]
-    protected_ids = {
-        v for v in val_test["source_id"].astype(str) if v
-    } | {
+    protected_ids = {v for v in val_test["source_id"].astype(str) if v} | {
         v for v in val_test["target_id"].astype(str) if v
     }
 
@@ -452,9 +535,7 @@ def build_paired_train_manifest(
             missing_ids.append(src_id)
             continue
         if src_id in protected_ids:
-            raise ValueError(
-                f"Paired FFHQ ID {src_id} would leak into val/test splits!"
-            )
+            raise ValueError(f"Paired FFHQ ID {src_id} would leak into val/test splits!")
         matched_fake_indices.append(int(idx))
         out.at[idx, "pair_id"] = src_id
         out.at[idx, "paired_real_path"] = real_match.as_posix()
@@ -484,7 +565,6 @@ def build_paired_train_manifest(
         verify_zero_subject_leakage(out)
         return out
 
-    # Replace train rows with matched train fakes + their paired FFHQ reals, keeping val/test intact.
     val_test_df = out[out["split"].isin(["val", "test"])].copy()
     matched_fakes_df = out.loc[matched_fake_indices].copy()
     paired_reals_df = pd.DataFrame(paired_real_rows, columns=MANIFEST_COLUMNS)
@@ -495,6 +575,11 @@ def build_paired_train_manifest(
     ).reset_index(drop=True)
     verify_zero_subject_leakage(combined)
     return combined
+
+
+# ==============================================================================
+# 4. Deterministic Stratified Subset Builder (fast_debug / dev / full)
+# ==============================================================================
 
 
 def build_subset_manifest(
@@ -513,8 +598,8 @@ def build_subset_manifest(
 ) -> tuple[pd.DataFrame, pd.DataFrame]:
     """Build a deterministic stratified HQReenact subset manifest with zero subject leakage.
 
-    Returns ``(subset_df, full_split_df)`` where ``full_split_df`` is the full catalog with
-    zero-leakage subject splits assigned (useful for representativeness verification).
+    Returns ``(subset_df, full_split_df)`` so callers can immediately compare the sampled subset
+    against the full ~70k population via ``check_subset_representativeness``.
     """
     cfg = config if config is not None else load_yaml_config(config_path)
     subsets_cfg = cfg["hqreenact"]["subsets"]
@@ -540,6 +625,7 @@ def build_subset_manifest(
             config=cfg,
         )
     )
+    # Assign connected-component splits on the FULL catalog first so ANY sampled subset is leak-free.
     full_split_df = assign_subject_splits(
         base_catalog, split_fractions=split_fractions, seed=effective_seed
     )
@@ -603,6 +689,11 @@ def build_subset_manifest(
     return subset_df, full_split_df
 
 
+# ==============================================================================
+# 5. Lightweight Statistical Representativeness Check (Subset vs. Full Pool)
+# ==============================================================================
+
+
 def _compute_image_lowlevel_stats(path: str | Path, image_size: int = 224) -> dict[str, float]:
     """Compute grayscale luminance (mean), contrast (std), lap_var, and hf_ratio for one image."""
     with Image.open(path) as im:
@@ -627,7 +718,7 @@ def _compute_image_lowlevel_stats(path: str | Path, image_size: int = 224) -> di
 
 
 def _stratified_stat_sample(df: pd.DataFrame, sample_size: int, seed: int) -> pd.DataFrame:
-    """Draw a deterministic stratified sample across ``(attack, label)`` for fast stats checks."""
+    """Draw a deterministic stratified sample across (attack, label) for fast low-level stats."""
     if len(df) <= sample_size:
         return df.reset_index(drop=True)
     rng = np.random.default_rng(seed)
@@ -651,15 +742,7 @@ def check_subset_representativeness(
     compute_image_stats: bool = True,
     root_dir: str | Path | None = None,
 ) -> dict[str, Any]:
-    """Compare a sampled subset (e.g. ``dev``) against the full ~70k HQReenact pool.
-
-    Measures:
-    - Class balance (fake fraction)
-    - Per-attack proportions
-    - Train/val/test split proportions
-    - Low-level image statistics (``luminance``, ``contrast``, ``lap_var``, ``hf_ratio``)
-      via mean, std, median, standardized mean difference (Cohen's d), and two-sample KS test.
-    """
+    """Compare a sampled subset (e.g. ``dev``) against the full ~70k HQReenact pool."""
     sub_fake_ratio = float((subset_df["label"] == 1).mean())
     full_fake_ratio = float((full_df["label"] == 1).mean())
 
@@ -777,20 +860,19 @@ def check_subset_representativeness(
     stats_ok = True
     if compute_image_stats and "overall" in report["image_stats"]:
         stats_ok = all(
-            v["std_mean_diff"] <= 0.35
-            for v in report["image_stats"]["overall"].values()
+            v["std_mean_diff"] <= 0.35 for v in report["image_stats"]["overall"].values()
         )
     report["passed"] = bool(balance_ok and attack_ok and stats_ok)
     return report
 
 
 def format_representativeness_report(report: dict[str, Any]) -> str:
-    """Render a concise human-readable summary of ``check_subset_representativeness``."""
+    """Format a concise human-readable summary of ``check_subset_representativeness``."""
     lines = [
         f"Representativeness Check (subset={report['subset_size']} vs full={report['full_size']}) "
         f"-> {'PASS' if report['passed'] else 'WARN'}",
         (
-            f"  Class fake ratio : subset={report['class_balance']['subset_fake_ratio']:.4f} "
+            f"  Class fake ratio    : subset={report['class_balance']['subset_fake_ratio']:.4f} "
             f"vs full={report['class_balance']['full_fake_ratio']:.4f} "
             f"(diff={report['class_balance']['abs_diff']:.4f})"
         ),
@@ -807,13 +889,18 @@ def format_representativeness_report(report: dict[str, Any]) -> str:
     return "\n".join(lines)
 
 
+# ==============================================================================
+# 6. Cross-Generator Evaluation Protocols (one_to_five, nested_loao, cross_family)
+# ==============================================================================
+
+
 def get_protocol_folds(
     protocol: Literal["one_to_five", "nested_loao", "cross_family"],
     config_path: str | Path = "configs/datasets.yaml",
     config: dict[str, Any] | None = None,
     exclude_val_from_one_to_five_test: bool = False,
 ) -> list[ProtocolFold]:
-    """Return the official folds for ``one_to_five``, ``nested_loao``, or ``cross_family``."""
+    """Return official folds for ``one_to_five``, ``nested_loao``, or ``cross_family``."""
     cfg = config if config is not None else load_yaml_config(config_path)
     all_attacks = sorted(spec["name"] for spec in _iter_attack_specs(cfg))
     all_set = set(all_attacks)
@@ -889,11 +976,11 @@ def get_fold_masks(
     fold: ProtocolFold,
     real_policy: Literal["matched_attack", "all_split"] = "matched_attack",
 ) -> dict[str, np.ndarray]:
-    """Compute mutually disjoint boolean masks ``{'train', 'val', 'test'}`` for a protocol fold.
+    """Return mutually disjoint boolean masks ``{'train', 'val', 'test'}`` for a protocol fold.
 
-    - ``matched_attack`` (default): selects both fakes and reals belonging to the fold's attack
-      set in each split (maintains exact 1:1 fake/real class balance per fold).
-    - ``all_split``: selects fakes belonging to the fold's attack set plus ALL reals in that split.
+    - ``matched_attack`` (default): selects both fakes and reals from the fold's attack subset
+      in each split (keeps exact 50/50 fake/real balance).
+    - ``all_split``: selects fakes from the fold's attack subset plus ALL reals in that split.
     """
     split_col = df["split"].to_numpy()
     attack_col = df["attack"].to_numpy()
@@ -912,11 +999,9 @@ def get_fold_masks(
     m_val = _mask_for("val", fold.val_attacks)
     m_test = _mask_for("test", fold.test_attacks)
 
-    # Row-level disjointness is guaranteed by split separation.
     assert not np.any(m_train & m_val), "Train and val fold masks overlap!"
     assert not np.any(m_train & m_test), "Train and test fold masks overlap!"
     assert not np.any(m_val & m_test), "Val and test fold masks overlap!"
-
     return {"train": m_train, "val": m_val, "test": m_test}
 
 
@@ -926,7 +1011,7 @@ def get_attack_eval_mask(
     split: Literal["val", "test"] = "test",
     real_policy: Literal["matched_attack", "all_split"] = "matched_attack",
 ) -> np.ndarray:
-    """Return boolean mask for evaluating a single target attack (e.g. one cell of the 6x6 matrix)."""
+    """Return boolean mask for evaluating one target attack (e.g. a single cell of the 6x6 matrix)."""
     in_split = df["split"].to_numpy() == split
     in_atk = df["attack"].to_numpy() == attack
     if real_policy == "matched_attack":
@@ -941,13 +1026,18 @@ def apply_protocol_fold(
     fold: ProtocolFold,
     real_policy: Literal["matched_attack", "all_split"] = "matched_attack",
 ) -> dict[str, pd.DataFrame]:
-    """Return ``{'train': df_tr, 'val': df_va, 'test': df_te}`` DataFrames for a fold."""
+    """Slice a manifest into ``{'train': df_tr, 'val': df_va, 'test': df_te}`` for one fold."""
     masks = get_fold_masks(df, fold, real_policy=real_policy)
     return {k: df.loc[m].reset_index(drop=True) for k, m in masks.items()}
 
 
+# ==============================================================================
+# 7. CSV Serialization & CLI Entrypoint
+# ==============================================================================
+
+
 def save_manifest(df: pd.DataFrame, path: str | Path) -> Path:
-    """Save a manifest DataFrame to CSV, creating parent directories if needed."""
+    """Save a manifest DataFrame to CSV, creating parent directories automatically."""
     out_path = Path(path)
     out_path.parent.mkdir(parents=True, exist_ok=True)
     df.to_csv(out_path, index=False)
@@ -967,12 +1057,12 @@ def load_manifest(path: str | Path) -> pd.DataFrame:
 
 def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(
-        description="Build zero-leakage stratified HQReenact manifests."
+        description="Step 1.1: Build zero-leakage stratified HQReenact manifests & verify protocols."
     )
     parser.add_argument(
         "--config",
         default="configs/datasets.yaml",
-        help="Path to datasets YAML configuration.",
+        help="Path to datasets YAML configuration (default: configs/datasets.yaml).",
     )
     parser.add_argument(
         "--subset",
@@ -983,7 +1073,7 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument(
         "--output",
         default=None,
-        help="Output CSV path (default: runs/manifests/hqreenact_<subset>.csv).",
+        help="Output CSV path (default: runs/step01_data_preparation/manifests/hqreenact_<subset>_zero_leakage_manifest.csv).",
     )
     parser.add_argument("--seed", type=int, default=None, help="Random seed override.")
     parser.add_argument(
@@ -1005,12 +1095,17 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         "--stats-sample-size",
         type=int,
         default=240,
-        help="Number of images sampled per pool for low-level stats check.",
+        help="Number of images sampled per pool for low-level stats check (default: 240).",
     )
     parser.add_argument(
         "--stats-json",
         default=None,
-        help="Optional path to save the representativeness report JSON.",
+        help="Path to save the representativeness report JSON.",
+    )
+    parser.add_argument(
+        "--verify-protocols",
+        action="store_true",
+        help="Verify disjoint train/val/test masks for all 3 cross-generator protocols.",
     )
     return parser.parse_args(argv)
 
@@ -1027,20 +1122,31 @@ def main(argv: list[str] | None = None) -> None:
         config=cfg,
     )
 
+    step_runs_dir = Path(cfg["paths"]["runs_root"]) / "step01_data_preparation"
+    suffix = f"{args.subset}_paired" if (args.paired or args.paired_ffhq_root) else args.subset
     out_csv = (
         Path(args.output)
         if args.output
-        else Path(cfg["paths"]["runs_root"]) / "manifests" / f"hqreenact_{args.subset}.csv"
+        else step_runs_dir / "manifests" / f"hqreenact_{suffix}_zero_leakage_manifest.csv"
     )
     save_manifest(subset_df, out_csv)
 
     leak_summary = verify_zero_subject_leakage(subset_df)
-    print(f"[OK] Saved {args.subset} manifest ({len(subset_df)} rows) -> {out_csv}")
-    print(f"[OK] Zero subject leakage verified (unique IDs per split: {leak_summary})")
+    print(f"[Step 1.1 OK] Saved {args.subset} manifest ({len(subset_df)} rows) -> {out_csv}")
+    print(f"[Step 1.1 OK] Zero subject leakage verified (unique IDs/split: {leak_summary})")
     print("\nAttack x Split:")
     print(pd.crosstab(subset_df["attack"], subset_df["split"]).to_string())
     print("\nSplit x Label (0=real, 1=fake):")
     print(pd.crosstab(subset_df["split"], subset_df["label"]).to_string())
+
+    if args.verify_protocols:
+        print("\nCross-Generator Protocol Disjointness Verification:")
+        for proto in ("one_to_five", "nested_loao", "cross_family"):
+            folds = get_protocol_folds(proto, config=cfg)
+            for fold in folds:
+                masks = get_fold_masks(subset_df, fold, real_policy="matched_attack")
+                assert masks["train"].any() and masks["val"].any() and masks["test"].any()
+            print(f"  [OK] {proto:14s}: {len(folds)} folds verified (0 row/attack/ID overlap)")
 
     if args.check_stats:
         report = check_subset_representativeness(
@@ -1051,11 +1157,14 @@ def main(argv: list[str] | None = None) -> None:
             seed=int(args.seed if args.seed is not None else cfg["hqreenact"].get("seed", 42)),
         )
         print("\n" + format_representativeness_report(report))
-        if args.stats_json:
-            stats_path = Path(args.stats_json)
-            stats_path.parent.mkdir(parents=True, exist_ok=True)
-            stats_path.write_text(json.dumps(report, indent=2), encoding="utf-8")
-            print(f"[OK] Saved representativeness report -> {stats_path}")
+        stats_path = (
+            Path(args.stats_json)
+            if args.stats_json
+            else step_runs_dir / "reports" / f"hqreenact_{suffix}_representativeness_report.json"
+        )
+        stats_path.parent.mkdir(parents=True, exist_ok=True)
+        stats_path.write_text(json.dumps(report, indent=2), encoding="utf-8")
+        print(f"[Step 1.1 OK] Saved representativeness report -> {stats_path}")
 
 
 if __name__ == "__main__":

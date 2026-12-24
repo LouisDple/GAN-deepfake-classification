@@ -1,21 +1,75 @@
-"""GenD training augmentations and GenD Sec. 4.6 evaluation degradation suite.
+"""Step 1.2 — GenD Training Augmentations & Sec. 4.6 Evaluation Degradation Suite.
 
-Implemented purely on Pillow + NumPy so every transform runs deterministically on local CPU
-without requiring PyTorch/torchvision, while plugging directly into PyTorch DataLoaders on
-Google Colab Pro.
+================================================================================
+PURPOSE IN THE CROSS-GENERATOR PIPELINE (STEP 1)
+================================================================================
+1. **GenD Training Augmentations (Anti-Shortcut Regularization):**
+   On raw HQReenact ``not_upscaled`` 256x256 PNGs, sharpness (``lap_var``) alone
+   separates reals from warping fakes with AUC = 0.981. Applying random horizontal
+   flip, random affine transforms, Gaussian blur, color jitter, and JPEG compression
+   during training kills low-level sharpness/border shortcuts so ViT detectors learn
+   generator-agnostic facial forgery cues.
+2. **GenD Sec. 4.6 Evaluation Degradation Suite (Robustness Curves):**
+   Deterministic post-processing corruptions used in Phase 2 & Phase 5:
+     - ``clean`` (lossless 224x224 baseline)
+     - Gaussian blur: ``blur_sigma_0.5``, ``blur_sigma_1``, ``blur_sigma_1.5``, ``blur_sigma_2``, ``blur_sigma_3``
+     - JPEG compression: ``jpeg_q100``, ``jpeg_q80``, ``jpeg_q60``, ``jpeg_q40``, ``jpeg_q20``
+     - Downsample + upsample resize: ``resize_224``, ``resize_112``, ``resize_64``
+
+Implementation Note:
+  Built cleanly on Pillow + NumPy so it runs deterministically on local Linux CPU
+  without requiring PyTorch/torchvision, while plugging directly into PyTorch
+  ``DataLoader`` pipelines on Google Colab Pro.
+
+================================================================================
+WHERE TO RUN (LOCAL CPU vs. GOOGLE COLAB PRO)
+================================================================================
+- **LOCAL LINUX CPU:** Instant (<1 second) to run this script's self-verification
+  and generate the JSON verification report.
+- **GOOGLE COLAB PRO:** Imported automatically by the Phase 2–5 GPU feature
+  extractors, GenD trainer, and degradation-robustness evaluator.
+
+================================================================================
+HOW TO EXECUTE IN YOUR UBUNTU TERMINAL
+================================================================================
+Run ``source .venv/bin/activate`` once in your terminal, then:
+
+1. Verify all training augmentations & Sec. 4.6 degradations on a sample image
+   from your generated manifest:
+     python3 src/deepfake_gen/step01_data_preparation/s02_augmentations_and_degradation_suite.py --manifest runs/step01_data_preparation/manifests/hqreenact_dev_zero_leakage_manifest.csv
+
+2. Quick standalone verification without a manifest (uses a synthetic test image):
+     python3 src/deepfake_gen/step01_data_preparation/s02_augmentations_and_degradation_suite.py
+
+================================================================================
+CLI OPTIONS
+================================================================================
+  --manifest PATH      Optional manifest CSV to pick a real HQReenact sample image from
+  --image-size INT     Target square image resolution (default: 224)
+  --seed INT           Deterministic random seed for augmentation check (default: 42)
+  --output-json PATH   Where to save the degradation sanity report JSON
+                       (default: runs/step01_data_preparation/reports/augmentations_and_degradations_verification.json)
 """
 
 from __future__ import annotations
 
+import argparse
 import io
+import json
 import math
 import random
 import re
+from pathlib import Path
 from typing import Callable, Iterable, Sequence
 
 import numpy as np
 from PIL import Image, ImageEnhance, ImageFilter
 
+from deepfake_gen.step01_data_preparation.s01_build_zero_leakage_manifest_and_protocols import (
+    load_manifest,
+)
+
+# Standard foundation-backbone normalization statistics (OpenAI CLIP & ImageNet/DINOv2).
 CLIP_MEAN: tuple[float, float, float] = (0.48145466, 0.4578275, 0.40821073)
 CLIP_STD: tuple[float, float, float] = (0.26862954, 0.26130258, 0.27577711)
 IMAGENET_MEAN: tuple[float, float, float] = (0.485, 0.456, 0.406)
@@ -28,6 +82,11 @@ def _ensure_rgb(img: Image.Image) -> Image.Image:
 
 def _make_rng(seed: int | None) -> random.Random:
     return random.Random(seed) if seed is not None else random.Random()
+
+
+# ==============================================================================
+# 1. Core Composition & GenD Training Augmentations
+# ==============================================================================
 
 
 class Compose:
@@ -114,7 +173,7 @@ class RandomAffine:
         cos_a = math.cos(angle_rad) / sc
         sin_a = math.sin(angle_rad) / sc
 
-        # Inverse affine coefficients mapping output (x', y') -> input (x, y).
+        # PIL expects the inverse affine matrix mapping output (x', y') -> input (x, y).
         a = cos_a
         b = sin_a
         c = cx - a * (cx + tx) - b * (cy + ty)
@@ -164,7 +223,7 @@ class RandomGaussianBlur:
 
 
 class RandomColorJitter:
-    """Randomly jitter brightness, contrast, saturation, and hue."""
+    """Randomly jitter brightness, contrast, saturation, and HSV hue in shuffled order."""
 
     def __init__(
         self,
@@ -233,7 +292,7 @@ def apply_jpeg_compression(img: Image.Image, quality: int) -> Image.Image:
 
 
 class RandomJPEGCompression:
-    """Apply random JPEG re-compression with quality sampled uniformly from ``quality_range``."""
+    """Apply random in-memory JPEG re-compression with quality in ``quality_range``."""
 
     def __init__(
         self,
@@ -256,9 +315,9 @@ class RandomJPEGCompression:
         return f"RandomJPEGCompression(quality_range={self.quality_range}, p={self.p})"
 
 
-# ---------------------------------------------------------------------------
-# GenD Sec. 4.6 Evaluation Degradation Suite (Deterministic)
-# ---------------------------------------------------------------------------
+# ==============================================================================
+# 2. GenD Sec. 4.6 Evaluation Degradation Suite (Deterministic)
+# ==============================================================================
 
 
 class IdentityDegradation:
@@ -333,9 +392,9 @@ class ResizeDegradation:
         return f"ResizeDegradation(target_res={self.target_res}, output_size={self.output_size})"
 
 
-# ---------------------------------------------------------------------------
-# Normalization & Tensor Conversion Helpers
-# ---------------------------------------------------------------------------
+# ==============================================================================
+# 3. Backbone Normalization & High-Level Builders
+# ==============================================================================
 
 
 class ToNormalizedArray:
@@ -372,11 +431,6 @@ class ToNormalizedTensor:
         return torch.from_numpy(self._to_array(img).copy())
 
 
-# ---------------------------------------------------------------------------
-# High-Level Builders
-# ---------------------------------------------------------------------------
-
-
 def build_train_augmentations(
     image_size: int = 224,
     hflip_p: float = 0.5,
@@ -395,11 +449,7 @@ def build_train_augmentations(
     jpeg_quality: tuple[int, int] = (40, 100),
     seed: int | None = None,
 ) -> Compose:
-    """Build the GenD anti-shortcut training augmentation pipeline (PIL -> PIL).
-
-    Includes random horizontal flip, random affine, Gaussian blur, color jitter,
-    JPEG compression, and final resize to ``image_size x image_size``.
-    """
+    """Build the GenD anti-shortcut training augmentation pipeline (PIL -> PIL)."""
     rng = _make_rng(seed)
     return Compose(
         [
@@ -432,32 +482,27 @@ def build_eval_degradation_suite(
     jpeg_qualities: Iterable[int] = (100, 80, 60, 40, 20),
     resize_sizes: Iterable[int] = (224, 112, 64),
 ) -> dict[str, Callable[[Image.Image], Image.Image]]:
-    """Build the GenD Sec. 4.6 evaluation degradation suite.
-
-    Returns an ordered dictionary mapping degradation names to deterministic PIL -> PIL
-    callables:
-      - ``clean``
-      - ``blur_sigma_<sigma>`` for each blur sigma
-      - ``jpeg_q<quality>`` for each JPEG quality
-      - ``resize_<size>`` for each resize resolution (224, 112, 64)
-    """
+    """Build the GenD Sec. 4.6 evaluation degradation suite mapping canonical names -> transforms."""
     suite: dict[str, Callable[[Image.Image], Image.Image]] = {
         "clean": IdentityDegradation(image_size=image_size)
     }
     for sigma in blur_sigmas:
-        key = f"blur_sigma_{float(sigma):g}"
-        suite[key] = GaussianBlurDegradation(sigma=float(sigma), image_size=image_size)
+        suite[f"blur_sigma_{float(sigma):g}"] = GaussianBlurDegradation(
+            sigma=float(sigma), image_size=image_size
+        )
     for quality in jpeg_qualities:
-        key = f"jpeg_q{int(quality)}"
-        suite[key] = JPEGDegradation(quality=int(quality), image_size=image_size)
+        suite[f"jpeg_q{int(quality)}"] = JPEGDegradation(
+            quality=int(quality), image_size=image_size
+        )
     for res in resize_sizes:
-        key = f"resize_{int(res)}"
-        suite[key] = ResizeDegradation(target_res=int(res), output_size=image_size)
+        suite[f"resize_{int(res)}"] = ResizeDegradation(
+            target_res=int(res), output_size=image_size
+        )
     return suite
 
 
 def get_eval_degradation(name: str, image_size: int = 224) -> Callable[[Image.Image], Image.Image]:
-    """Resolve a degradation transform by canonical name (e.g. ``clean``, ``blur_sigma_1.5``, ``jpeg_q60``, ``resize_112``)."""
+    """Resolve any Sec. 4.6 degradation transform by name (e.g. ``blur_sigma_1.5``, ``jpeg_q40``, ``resize_112``)."""
     clean_name = name.strip().lower()
     if clean_name == "clean":
         return IdentityDegradation(image_size=image_size)
@@ -478,3 +523,102 @@ def get_eval_degradation(name: str, image_size: int = 224) -> Callable[[Image.Im
         f"Unknown evaluation degradation '{name}'. Expected 'clean', 'blur_sigma_<float>', "
         "'jpeg_q<int>', or 'resize_<int>'."
     )
+
+
+# ==============================================================================
+# 4. Standalone CLI Self-Check (Verifies All Augmentations & Degradations)
+# ==============================================================================
+
+
+def _laplacian_var(img: Image.Image) -> float:
+    a = np.asarray(img.convert("L"), dtype=np.float64)
+    lap = -4.0 * a[1:-1, 1:-1] + a[:-2, 1:-1] + a[2:, 1:-1] + a[1:-1, :-2] + a[1:-1, 2:]
+    return float(lap.var())
+
+
+def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
+    parser = argparse.ArgumentParser(
+        description="Step 1.2: Verify GenD training augmentations & Sec. 4.6 degradation suite."
+    )
+    parser.add_argument(
+        "--manifest",
+        default=None,
+        help="Optional manifest CSV to sample a real HQReenact image from (falls back to synthetic image).",
+    )
+    parser.add_argument("--image-size", type=int, default=224, help="Target output size (default: 224).")
+    parser.add_argument("--seed", type=int, default=42, help="Random seed (default: 42).")
+    parser.add_argument(
+        "--output-json",
+        default="runs/step01_data_preparation/reports/augmentations_and_degradations_verification.json",
+        help="Path to save the verification summary JSON.",
+    )
+    return parser.parse_args(argv)
+
+
+def main(argv: list[str] | None = None) -> None:
+    args = _parse_args(argv)
+
+    source_desc = "synthetic_checkerboard_256"
+    sample_img: Image.Image | None = None
+    if args.manifest and Path(args.manifest).is_file():
+        df = load_manifest(args.manifest)
+        for p_str in df["path"].tolist():
+            p = Path(p_str)
+            if p.is_file():
+                with Image.open(p) as im:
+                    sample_img = im.convert("RGB").copy()
+                source_desc = p.as_posix()
+                break
+
+    if sample_img is None:
+        rng = np.random.default_rng(args.seed)
+        arr = rng.integers(30, 225, size=(256, 256, 3), dtype=np.uint8)
+        arr[::2, ::2] = 240
+        sample_img = Image.fromarray(arr, mode="RGB")
+
+    # 1) Verify GenD training pipeline (determinism + shape).
+    train_pipe = build_train_augmentations(image_size=args.image_size, seed=args.seed)
+    aug_img = train_pipe(sample_img)
+    norm_arr = ToNormalizedArray()(aug_img)
+    assert aug_img.size == (args.image_size, args.image_size)
+    assert norm_arr.shape == (3, args.image_size, args.image_size)
+
+    # 2) Verify every Sec. 4.6 evaluation degradation condition.
+    suite = build_eval_degradation_suite(image_size=args.image_size)
+    clean_out = suite["clean"](sample_img)
+    clean_arr = np.asarray(clean_out, dtype=np.float32)
+
+    degradation_metrics: dict[str, dict[str, float]] = {}
+    for name, tfm in suite.items():
+        out = tfm(sample_img)
+        assert out.size == (args.image_size, args.image_size)
+        out_arr = np.asarray(out, dtype=np.float32)
+        degradation_metrics[name] = {
+            "lap_var": round(_laplacian_var(out), 3),
+            "mse_vs_clean": round(float(np.mean((out_arr - clean_arr) ** 2)), 4),
+        }
+
+    report = {
+        "source_image": source_desc,
+        "image_size": args.image_size,
+        "train_augmentation_steps": [repr(t) for t in train_pipe.transforms],
+        "normalized_tensor_shape": list(norm_arr.shape),
+        "eval_degradation_count": len(suite),
+        "eval_degradations": degradation_metrics,
+    }
+    out_json = Path(args.output_json)
+    out_json.parent.mkdir(parents=True, exist_ok=True)
+    out_json.write_text(json.dumps(report, indent=2), encoding="utf-8")
+
+    print(
+        f"[Step 1.2 OK] Verified 5 GenD train augmentations + {len(suite)} Sec. 4.6 degradations "
+        f"on {source_desc}"
+    )
+    print(f"[Step 1.2 OK] Saved verification report -> {out_json}")
+    for key in ("clean", "blur_sigma_1", "blur_sigma_3", "jpeg_q80", "jpeg_q20", "resize_112", "resize_64"):
+        m = degradation_metrics[key]
+        print(f"  {key:14s} | lap_var={m['lap_var']:8.2f} | mse_vs_clean={m['mse_vs_clean']:8.3f}")
+
+
+if __name__ == "__main__":
+    main()

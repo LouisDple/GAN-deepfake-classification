@@ -1,4 +1,16 @@
-"""Fast CPU unit tests for manifest, preprocess, datasets, and augmentations."""
+"""Fast CPU unit tests for Step 1 (src/deepfake_gen/step01_data_preparation/).
+
+Verifies:
+  1. Exact preset counts (fast_debug = 1,200, dev = 12,000, full = all catalog rows) & determinism.
+  2. Zero FFHQ source (XXXXX) and target (YYYYY) identity leakage across train/val/test (including
+     transitive multi-hop chains) and strict leakage rejection.
+  3. Mutually disjoint cross-generator protocol folds & masks (one_to_five, nested_loao, cross_family).
+  4. Statistical representativeness check (balance, per-attack counts, luminance/contrast/lap_var/hf_ratio).
+  5. Optional FFHQ paired train mode (train fakes only, val/test untouched) & PairedBatchSampler.
+  6. Aligned 1.3x face crop (224x224 PNG) + uncompressed .tar shard pack/unpack round-trip.
+  7. GenD training augmentations & Sec. 4.6 evaluation degradation suite (blur, JPEG, resize 224/112/64).
+  8. Ordered Step 1 orchestrator (run_step01_data_preparation_pipeline.py) command ordering & execution.
+"""
 
 from __future__ import annotations
 
@@ -9,22 +21,12 @@ import pandas as pd
 import pytest
 from PIL import Image
 
-from deepfake_gen.data.augmentations import (
-    GaussianBlurDegradation,
-    JPEGDegradation,
-    RandomAffine,
-    RandomColorJitter,
-    RandomGaussianBlur,
-    RandomHorizontalFlip,
-    RandomJPEGCompression,
-    ResizeDegradation,
-    ToNormalizedArray,
-    build_eval_degradation_suite,
-    build_train_augmentations,
-    get_eval_degradation,
+from deepfake_gen.step01_data_preparation.run_step01_data_preparation_pipeline import (
+    _parse_args as parse_runner_args,
+    build_step01_commands,
+    main as run_step01_main,
 )
-from deepfake_gen.data.datasets import HQReenactDataset, PairedBatchSampler
-from deepfake_gen.data.manifest import (
+from deepfake_gen.step01_data_preparation.s01_build_zero_leakage_manifest_and_protocols import (
     MANIFEST_COLUMNS,
     apply_protocol_fold,
     assign_subject_splits,
@@ -40,11 +42,29 @@ from deepfake_gen.data.manifest import (
     scan_hqreenact,
     verify_zero_subject_leakage,
 )
-from deepfake_gen.data.preprocess import (
+from deepfake_gen.step01_data_preparation.s02_augmentations_and_degradation_suite import (
+    GaussianBlurDegradation,
+    JPEGDegradation,
+    RandomAffine,
+    RandomColorJitter,
+    RandomGaussianBlur,
+    RandomHorizontalFlip,
+    RandomJPEGCompression,
+    ResizeDegradation,
+    ToNormalizedArray,
+    build_eval_degradation_suite,
+    build_train_augmentations,
+    get_eval_degradation,
+)
+from deepfake_gen.step01_data_preparation.s03_face_crop_and_pack_colab_tar_shards import (
     crop_face_image,
     expand_face_bbox,
     pack_subset_to_tar_shards,
     unpack_tar_shards,
+)
+from deepfake_gen.step01_data_preparation.s04_pytorch_dataset_and_paired_batch_sampler import (
+    HQReenactDataset,
+    PairedBatchSampler,
 )
 from deepfake_gen.utils.io import load_yaml_config
 
@@ -111,7 +131,7 @@ def _create_tiny_hqreenact_on_disk(
 
     rng = np.random.default_rng(123)
     next_id = 0
-    for attack, _, fake_dir, real_dir in ALL_ATTACKS:
+    for _, _, fake_dir, real_dir in ALL_ATTACKS:
         f_dir = fake_root / fake_dir
         r_dir = real_root / real_dir
         f_dir.mkdir(parents=True, exist_ok=True)
@@ -175,7 +195,6 @@ def test_exact_preset_counts_fast_debug_dev_full() -> None:
     assert len(full_df) == len(catalog) == 14400
     verify_zero_subject_leakage(full_df)
 
-    # Determinism check
     dev_df_repeat, _ = build_subset_manifest(subset="dev", catalog=catalog, seed=42)
     pd.testing.assert_frame_equal(dev_df, dev_df_repeat)
 
@@ -186,7 +205,6 @@ def test_csv_roundtrip_preserves_zero_padded_ids(tmp_path: Path) -> None:
     csv_path = save_manifest(fast_df, tmp_path / "manifest.csv")
     reloaded = load_manifest(csv_path)
     assert len(reloaded) == len(fast_df)
-    # Zero-padded IDs like "00000" must stay 5-char strings, not integers or NaN.
     fake_sources = reloaded[reloaded["label"] == 1]["source_id"]
     assert fake_sources.str.len().eq(5).all()
     assert reloaded[reloaded["label"] == 0]["source_id"].eq("").all()
@@ -194,13 +212,11 @@ def test_csv_roundtrip_preserves_zero_padded_ids(tmp_path: Path) -> None:
 
 
 # ---------------------------------------------------------------------------
-# 2) Zero Source & Target Identity Leakage Across Splits (Including Transitive Chains)
+# 2) Zero Source & Target Identity Leakage Across Splits (Transitive Chains)
 # ---------------------------------------------------------------------------
 
 
 def test_zero_leakage_transitive_source_and_target_components() -> None:
-    # Construct a transitive graph linking IDs 00001-00002-00003-00004 across multiple attacks
-    # plus 40 independent pairs so all 3 splits are populated.
     rows = [
         {
             "path": "fake/dagan/00001_to_00002.png",
@@ -305,13 +321,11 @@ def test_zero_leakage_transitive_source_and_target_components() -> None:
     split_df = assign_subject_splits(df, seed=7)
     verify_zero_subject_leakage(split_df)
 
-    # All 5 rows in the transitive component {00001..00004} must share one subject_group & split.
     chain = split_df.iloc[:5]
     assert chain["subject_group"].nunique() == 1
     assert chain["subject_group"].iloc[0] == "00001"
     assert chain["split"].nunique() == 1
 
-    # Explicitly verify verify_zero_subject_leakage catches injected source, target, and cross-role leaks.
     leaked_target = split_df.copy()
     val_idx = leaked_target[leaked_target["split"] == "val"].index[0]
     train_tgt = leaked_target[leaked_target["split"] == "train"]["target_id"].iloc[0]
@@ -339,7 +353,6 @@ def test_disjoint_cross_generator_protocol_folds_and_masks() -> None:
     df, _ = build_subset_manifest(subset="fast_debug", catalog=catalog, seed=42)
     all_atk_set = {a[0] for a in ALL_ATTACKS}
 
-    # Protocol A: one_to_five (6 folds)
     o2f_folds = get_protocol_folds("one_to_five")
     assert len(o2f_folds) == 6
     for fold in o2f_folds:
@@ -355,7 +368,6 @@ def test_disjoint_cross_generator_protocol_folds_and_masks() -> None:
         assert len(fold.test_attacks) == 4
         assert set(fold.val_attacks).isdisjoint(fold.test_attacks)
 
-    # Protocol B: nested_loao (6 folds: 4 train / 1 val / 1 test)
     loao_folds = get_protocol_folds("nested_loao")
     assert len(loao_folds) == 6
     for fold in loao_folds:
@@ -364,7 +376,6 @@ def test_disjoint_cross_generator_protocol_folds_and_masks() -> None:
         assert tr.isdisjoint(va) and tr.isdisjoint(te) and va.isdisjoint(te)
         assert (tr | va | te) == all_atk_set
 
-    # Protocol C: cross_family (2 folds: warping_to_latent & latent_to_warping)
     cf_folds = get_protocol_folds("cross_family")
     assert [f.fold_name for f in cf_folds] == ["warping_to_latent", "latent_to_warping"]
     assert cf_folds[0].test_attacks == ("HyperReenact",)
@@ -374,7 +385,6 @@ def test_disjoint_cross_generator_protocol_folds_and_masks() -> None:
         assert tr.isdisjoint(va) and tr.isdisjoint(te) and va.isdisjoint(te)
         assert (tr | va | te) == all_atk_set
 
-    # Verify boolean masks are strictly row-disjoint, attack-disjoint, and subject-disjoint
     for protocol_folds in (o2f_folds, loao_folds, cf_folds):
         for fold in protocol_folds:
             for policy in ("matched_attack", "all_split"):
@@ -395,18 +405,15 @@ def test_disjoint_cross_generator_protocol_folds_and_masks() -> None:
                 assert tr_fake_atks.isdisjoint(va_fake_atks)
                 assert tr_fake_atks.isdisjoint(te_fake_atks)
 
-                # Combined fold subset still has zero subject leakage across train/val/test
                 combined = pd.concat([parts["train"], parts["val"], parts["test"]], ignore_index=True)
                 verify_zero_subject_leakage(combined)
 
                 if policy == "matched_attack":
-                    # Exact 50/50 real-fake balance in every split of every fold
                     for sp_name, sp_df in parts.items():
                         assert (sp_df["label"] == 1).sum() == (sp_df["label"] == 0).sum(), (
                             f"Imbalanced fold {fold.fold_name}/{sp_name}"
                         )
 
-    # Single-attack eval mask (for 6x6 matrix cells)
     cell_mask = get_attack_eval_mask(df, "HyperReenact", split="test", real_policy="matched_attack")
     cell_df = df.loc[cell_mask]
     assert set(cell_df["split"]) == {"test"}
@@ -416,7 +423,7 @@ def test_disjoint_cross_generator_protocol_folds_and_masks() -> None:
 
 
 # ---------------------------------------------------------------------------
-# 4) Paired Train Mode & Paired Batch Sampling + Representativeness Check
+# 4) Paired Train Mode, Paired Batch Sampling & Representativeness Check
 # ---------------------------------------------------------------------------
 
 
@@ -431,7 +438,6 @@ def test_paired_train_mode_and_paired_batch_sampling(tmp_path: Path) -> None:
         seed=42,
     )
 
-    # Lightweight statistical representativeness check on disk images
     report = check_subset_representativeness(
         subset_df, full_df, sample_size=60, image_size=64, seed=42, compute_image_stats=True
     )
@@ -442,15 +448,12 @@ def test_paired_train_mode_and_paired_batch_sampling(tmp_path: Path) -> None:
         "lap_var",
         "hf_ratio",
     }
-    text = format_representativeness_report(report)
-    assert "Representativeness Check" in text
+    assert "Representativeness Check" in format_representativeness_report(report)
 
-    # Build paired train manifest (train fakes matched to FFHQ XXXXX.png; val/test untouched)
     val_test_before = subset_df[subset_df["split"].isin(["val", "test"])].reset_index(drop=True)
     paired_df = build_paired_train_manifest(subset_df, ffhq_root=ffhq_root, require_all=True)
     verify_zero_subject_leakage(paired_df)
 
-    # Val and test rows must be identical to before (strictly subject-disjoint original real_256)
     val_test_after = paired_df[paired_df["split"].isin(["val", "test"])].sort_values(
         by=["split", "attack", "label", "source_id", "target_id", "path"], kind="mergesort"
     ).reset_index(drop=True)
@@ -461,13 +464,11 @@ def test_paired_train_mode_and_paired_batch_sampling(tmp_path: Path) -> None:
     assert not val_test_after["is_paired_real"].any()
     assert (val_test_after["pair_id"] == "").all()
 
-    # Train split must contain 1:1 paired fakes and FFHQ reals sharing pair_id == source_id
     train_df = paired_df[paired_df["split"] == "train"].reset_index(drop=True)
     assert (train_df["label"] == 1).sum() == (train_df["label"] == 0).sum()
     assert (train_df[train_df["label"] == 0]["is_paired_real"]).all()
     assert (train_df["pair_id"] != "").all()
 
-    # PairedBatchSampler + HQReenactDataset end-to-end check
     ds = HQReenactDataset(train_df, output_format="numpy", verify_files=True)
     sampler = PairedBatchSampler(train_df, batch_size=8, shuffle=True, drop_last=False, seed=42)
     assert len(sampler) == (len(train_df) // 2 + 3) // 4
@@ -478,8 +479,7 @@ def test_paired_train_mode_and_paired_batch_sampling(tmp_path: Path) -> None:
         assert len(batch_idx) <= 8
         items = [ds[i] for i in batch_idx]
         labels = [it["label"] for it in items]
-        assert sum(labels) == len(labels) // 2  # Exact 50/50 balance in every batch
-        # Consecutive (fake, real) items share exact pair_id == source_id
+        assert sum(labels) == len(labels) // 2
         for j in range(0, len(items), 2):
             fake_item, real_item = items[j], items[j + 1]
             assert fake_item["label"] == 1 and real_item["label"] == 0
@@ -491,7 +491,6 @@ def test_paired_train_mode_and_paired_batch_sampling(tmp_path: Path) -> None:
 
     assert sorted(seen_indices) == list(range(len(train_df)))
 
-    # Epoch shuffling changes order deterministically
     ep0 = list(sampler)
     sampler.set_epoch(1)
     ep1 = list(sampler)
@@ -502,7 +501,7 @@ def test_paired_train_mode_and_paired_batch_sampling(tmp_path: Path) -> None:
 
 
 # ---------------------------------------------------------------------------
-# 5) Preprocess: Aligned 1.3x Face Crop & .tar Shard Pack/Unpack
+# 5) Aligned 1.3x Face Crop & .tar Shard Pack/Unpack
 # ---------------------------------------------------------------------------
 
 
@@ -519,7 +518,6 @@ def test_face_crop_and_tar_shard_pack_unpack(tmp_path: Path) -> None:
     assert cropped.size == (224, 224)
     assert cropped.mode == "RGB"
 
-    # End-to-end multi-shard pack with 1.3x face crop -> 224x224 PNG -> unpack -> HQReenactDataset
     fake_root, real_root, _ = _create_tiny_hqreenact_on_disk(tmp_path, n_per_attack=4, size=64)
     catalog = scan_hqreenact(fake_root=fake_root, real_root=real_root)
     subset_df, _ = build_subset_manifest(
@@ -551,9 +549,8 @@ def test_face_crop_and_tar_shard_pack_unpack(tmp_path: Path) -> None:
 
     ds = HQReenactDataset(unpacked_manifest, root_dir=unpack_dir, output_format="pil", verify_files=True)
     assert len(ds) == 48
-    sample = ds[0]
-    assert sample["image"].size == (224, 224)
-    assert sample["image"].mode == "RGB"
+    assert ds[0]["image"].size == (224, 224)
+    assert ds[0]["image"].mode == "RGB"
 
 
 # ---------------------------------------------------------------------------
@@ -563,12 +560,10 @@ def test_face_crop_and_tar_shard_pack_unpack(tmp_path: Path) -> None:
 
 def test_gend_train_augmentations_and_eval_degradations() -> None:
     rng = np.random.default_rng(99)
-    # High-frequency checkerboard + noise so blur/JPEG/resize effects are measurable.
     base = rng.integers(30, 225, size=(256, 256, 3), dtype=np.uint8)
     base[::2, ::2] = 240
     img = Image.fromarray(base, mode="RGB")
 
-    # Individual training augmentations run cleanly
     for tfm in (
         RandomHorizontalFlip(p=1.0),
         RandomAffine(p=1.0),
@@ -581,7 +576,6 @@ def test_gend_train_augmentations_and_eval_degradations() -> None:
         assert out.mode == "RGB"
         assert out.size == (256, 256)
 
-    # Full training pipeline determinism + output size
     pipe_a = build_train_augmentations(image_size=224, seed=42)
     pipe_b = build_train_augmentations(image_size=224, seed=42)
     out_a = pipe_a(img)
@@ -589,13 +583,10 @@ def test_gend_train_augmentations_and_eval_degradations() -> None:
     assert out_a.size == (224, 224)
     assert np.array_equal(np.asarray(out_a), np.asarray(out_b))
 
-    # Normalization helper
-    norm = ToNormalizedArray()
-    arr = norm(out_a)
+    arr = ToNormalizedArray()(out_a)
     assert arr.shape == (3, 224, 224)
     assert arr.dtype == np.float32
 
-    # GenD Sec. 4.6 evaluation degradation suite
     suite = build_eval_degradation_suite(image_size=224)
     for required_key in (
         "clean",
@@ -618,20 +609,17 @@ def test_gend_train_augmentations_and_eval_degradations() -> None:
     assert clean_out.size == (224, 224)
     assert _lap_var(suite["blur_sigma_3"](img)) < _lap_var(suite["blur_sigma_1"](img)) < _lap_var(clean_out)
 
-    # Lower JPEG quality introduces larger distortion relative to clean
     clean_arr = np.asarray(clean_out, dtype=np.float32)
     mse_q80 = float(np.mean((np.asarray(suite["jpeg_q80"](img), dtype=np.float32) - clean_arr) ** 2))
     mse_q20 = float(np.mean((np.asarray(suite["jpeg_q20"](img), dtype=np.float32) - clean_arr) ** 2))
     assert mse_q20 > mse_q80 > 0.0
 
-    # Resize 224/112/64 outputs 224x224 and progressively reduces sharpness
     res_224 = suite["resize_224"](img)
     res_112 = suite["resize_112"](img)
     res_64 = suite["resize_64"](img)
     assert res_224.size == res_112.size == res_64.size == (224, 224)
     assert _lap_var(res_64) < _lap_var(res_112) < _lap_var(res_224)
 
-    # Lookup helper
     assert isinstance(get_eval_degradation("blur_sigma_1.5"), GaussianBlurDegradation)
     assert isinstance(get_eval_degradation("jpeg_q40"), JPEGDegradation)
     assert isinstance(get_eval_degradation("resize_112"), ResizeDegradation)
@@ -640,7 +628,54 @@ def test_gend_train_augmentations_and_eval_degradations() -> None:
 
 
 # ---------------------------------------------------------------------------
-# 7) Real HQReenact Dataset Verification (runs automatically when data/ exists)
+# 7) Master Step 1 Ordered Runner Verification (Command Order + Dry Run)
+# ---------------------------------------------------------------------------
+
+
+def test_step01_runner_command_order_and_dry_run(tmp_path: Path, capsys) -> None:
+    args = parse_runner_args(
+        [
+            "--subset",
+            "dev",
+            "--face-crop",
+            "--runs-dir",
+            str(tmp_path / "runs"),
+            "--shards-dir",
+            str(tmp_path / "shards"),
+            "--dry-run",
+        ]
+    )
+    steps, outputs = build_step01_commands(args)
+    assert len(steps) == 4
+    modules_in_order = [cmd[2] for _, cmd in steps]
+    assert modules_in_order == [
+        "deepfake_gen.step01_data_preparation.s01_build_zero_leakage_manifest_and_protocols",
+        "deepfake_gen.step01_data_preparation.s02_augmentations_and_degradation_suite",
+        "deepfake_gen.step01_data_preparation.s03_face_crop_and_pack_colab_tar_shards",
+        "deepfake_gen.step01_data_preparation.s04_pytorch_dataset_and_paired_batch_sampler",
+    ]
+    assert "step01_hqreenact_dev_facecrop_1p3x_224" in outputs["shard_out_dir"].name
+
+    # Dry-run executes cleanly and prints Colab Pro handoff warnings
+    run_step01_main(
+        [
+            "--subset",
+            "dev",
+            "--face-crop",
+            "--runs-dir",
+            str(tmp_path / "runs"),
+            "--shards-dir",
+            str(tmp_path / "shards"),
+            "--dry-run",
+        ]
+    )
+    captured = capsys.readouterr().out
+    assert "[DRY RUN]" in captured
+    assert "COLAB PRO HANDOFF WARNING" in captured
+
+
+# ---------------------------------------------------------------------------
+# 8) Real HQReenact Dataset Verification (runs automatically when data/ exists)
 # ---------------------------------------------------------------------------
 
 

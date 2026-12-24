@@ -1,13 +1,53 @@
-"""Dataset and paired-batch sampler for HQReenact (works locally without PyTorch & natively on Colab Pro).
+"""Step 1.4 — PyTorch-Compatible HQReenact Dataset & GenD Paired Batch Sampler.
 
-When PyTorch is installed (e.g. Google Colab Pro), ``HQReenactDataset`` subclasses
-``torch.utils.data.Dataset`` and ``PairedBatchSampler`` subclasses ``torch.utils.data.Sampler``
-so they plug directly into ``torch.utils.data.DataLoader``. On local CPU-only setups without
-PyTorch installed, both classes remain fully functional and unit-testable.
+================================================================================
+PURPOSE IN THE CROSS-GENERATOR PIPELINE (STEP 1)
+================================================================================
+- ``HQReenactDataset`` loads images listed in any Step 1 manifest CSV / DataFrame,
+  resolving relative paths seamlessly against ``root_dir`` (e.g. ``/content/datasets``
+  after unpacking ``.tar`` shards on Colab Pro, or local ``data/``).
+- ``PairedBatchSampler`` implements GenD Sec. 4.4 paired mini-batch sampling:
+  every mini-batch has exact even length ``batch_size``, exact 50/50 fake/real
+  balance, and places each training fake ``XXXXX_to_YYYYY.png`` right next to its
+  matched FFHQ real counterpart ``XXXXX.png`` (sharing ``pair_id == source_id``).
+
+Local CPU vs. Google Colab Pro Compatibility
+--------------------------------------------
+When PyTorch is installed (Colab Pro), ``HQReenactDataset`` subclasses
+``torch.utils.data.Dataset`` and ``PairedBatchSampler`` subclasses
+``torch.utils.data.Sampler`` so ``build_dataloader(...)`` returns a native
+``torch.utils.data.DataLoader``. On local CPU environments without PyTorch, both
+classes work cleanly with NumPy/PIL outputs for fast unit testing & verification.
+
+================================================================================
+HOW TO EXECUTE IN YOUR UBUNTU TERMINAL (SANITY VERIFICATION)
+================================================================================
+Run ``source .venv/bin/activate`` once in your terminal, then:
+
+1. Verify loading sample batches from a manifest CSV on local CPU:
+     python3 src/deepfake_gen/step01_data_preparation/s04_pytorch_dataset_and_paired_batch_sampler.py --manifest runs/step01_data_preparation/manifests/hqreenact_dev_zero_leakage_manifest.csv --num-samples 16
+
+2. Verify loading from an unpacked Colab shard directory:
+     python3 src/deepfake_gen/step01_data_preparation/s04_pytorch_dataset_and_paired_batch_sampler.py --manifest /content/datasets/manifest.csv --root-dir /content/datasets --num-samples 16
+
+3. Verify paired batch sampling on a paired train manifest:
+     python3 src/deepfake_gen/step01_data_preparation/s04_pytorch_dataset_and_paired_batch_sampler.py --manifest runs/step01_data_preparation/manifests/hqreenact_dev_paired_zero_leakage_manifest.csv --paired --batch-size 8
+
+================================================================================
+CLI OPTIONS
+================================================================================
+  --manifest PATH      Path to manifest CSV (required for CLI check)
+  --root-dir PATH      Optional root folder resolving relative manifest paths
+  --split NAME         Filter split to check: train | val | test | all (default: train)
+  --image-size INT     Resize target for GenD train transform check (default: 224)
+  --num-samples INT    Number of samples to load and validate (default: 16)
+  --paired             Validate PairedBatchSampler on train split
+  --batch-size INT     Even batch size when --paired is enabled (default: 8)
 """
 
 from __future__ import annotations
 
+import argparse
 from collections import defaultdict
 from pathlib import Path
 from typing import Any, Callable, Iterator, Literal
@@ -16,8 +56,15 @@ import numpy as np
 import pandas as pd
 from PIL import Image
 
-from deepfake_gen.data.augmentations import CLIP_MEAN, CLIP_STD, ToNormalizedArray
-from deepfake_gen.data.manifest import load_manifest
+from deepfake_gen.step01_data_preparation.s01_build_zero_leakage_manifest_and_protocols import (
+    load_manifest,
+)
+from deepfake_gen.step01_data_preparation.s02_augmentations_and_degradation_suite import (
+    CLIP_MEAN,
+    CLIP_STD,
+    ToNormalizedArray,
+    build_train_augmentations,
+)
 from deepfake_gen.utils.io import resolve_repo_root
 
 try:
@@ -38,11 +85,16 @@ except ImportError:
         pass
 
 
+# ==============================================================================
+# 1. HQReenactDataset
+# ==============================================================================
+
+
 class HQReenactDataset(_DatasetBase):
     """Dataset reading HQReenact images from a manifest CSV or DataFrame.
 
-    Supports both raw repository paths (``data/...``) and unpacked Colab SSD shard directories
-    (``root_dir='/content/datasets'``).
+    Stores metadata in flat Python lists on init to avoid per-item pandas overhead
+    inside multi-worker PyTorch DataLoaders.
     """
 
     def __init__(
@@ -170,13 +222,18 @@ class HQReenactDataset(_DatasetBase):
         }
 
 
-class PairedBatchSampler(_SamplerBase):
-    """Batch sampler yielding exact ``(fake, paired_real)`` pairs per mini-batch (GenD Sec. 4.4).
+# ==============================================================================
+# 2. PairedBatchSampler (GenD Sec. 4.4 Paired Mini-Batches)
+# ==============================================================================
 
-    Every yielded batch has even length ``batch_size`` (or smaller final batch when
-    ``drop_last=False``), exact 50/50 fake/real balance, and guarantees that every fake
-    ``XXXXX_to_YYYYY.png`` appears alongside its matched FFHQ real counterpart ``XXXXX.png``
-    inside the same mini-batch.
+
+class PairedBatchSampler(_SamplerBase):
+    """Yield flat mini-batches ``[fake_0, real_0, fake_1, real_1, ...]`` of matched pairs.
+
+    Every yielded batch guarantees:
+      - Exact 50/50 fake/real class balance.
+      - Every training fake ``XXXXX_to_YYYYY.png`` is paired with its exact FFHQ real
+        counterpart ``XXXXX.png`` inside the same mini-batch.
     """
 
     def __init__(
@@ -230,7 +287,7 @@ class PairedBatchSampler(_SamplerBase):
         self.pairs: list[tuple[int, int]] = pairs
 
     def set_epoch(self, epoch: int) -> None:
-        """Set epoch index for deterministic shuffling across epochs."""
+        """Advance epoch seed for deterministic cross-epoch shuffling."""
         self.epoch = int(epoch)
 
     def __len__(self) -> int:
@@ -296,3 +353,73 @@ def build_dataloader(
         num_workers=num_workers,
         pin_memory=pin_memory,
     )
+
+
+# ==============================================================================
+# 3. Standalone CLI Sanity Check
+# ==============================================================================
+
+
+def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
+    parser = argparse.ArgumentParser(
+        description="Step 1.4: Sanity-check HQReenactDataset (and optional PairedBatchSampler) loading."
+    )
+    parser.add_argument("--manifest", required=True, help="Path to a Step 1 manifest CSV.")
+    parser.add_argument("--root-dir", default=None, help="Optional root folder for relative image paths.")
+    parser.add_argument(
+        "--split",
+        choices=["train", "val", "test", "all"],
+        default="train",
+        help="Split to validate (default: train).",
+    )
+    parser.add_argument("--image-size", type=int, default=224, help="Augmented image size (default: 224).")
+    parser.add_argument("--num-samples", type=int, default=16, help="Samples to load (default: 16).")
+    parser.add_argument("--paired", action="store_true", help="Verify PairedBatchSampler on train pairs.")
+    parser.add_argument("--batch-size", type=int, default=8, help="Batch size for paired check (default: 8).")
+    return parser.parse_args(argv)
+
+
+def main(argv: list[str] | None = None) -> None:
+    args = _parse_args(argv)
+    df = load_manifest(args.manifest)
+    if args.split != "all":
+        df = df[df["split"] == args.split].reset_index(drop=True)
+
+    tfm = build_train_augmentations(image_size=args.image_size, seed=42)
+    ds = HQReenactDataset(
+        manifest=df,
+        root_dir=args.root_dir,
+        transform=tfm,
+        output_format="numpy",
+        verify_files=False,
+    )
+
+    if args.paired:
+        sampler = PairedBatchSampler(df, batch_size=args.batch_size, shuffle=True, seed=42)
+        first_batch = next(iter(sampler))
+        items = [ds[i] for i in first_batch]
+        for j in range(0, len(items), 2):
+            assert items[j]["label"] == 1 and items[j + 1]["label"] == 0
+            assert items[j]["pair_id"] == items[j + 1]["pair_id"]
+        print(
+            f"[Step 1.4 OK] PairedBatchSampler verified: {len(sampler)} batches of size {args.batch_size}, "
+            f"sample shape={items[0]['image'].shape}, torch_installed={HAS_TORCH}"
+        )
+    else:
+        n_check = min(args.num_samples, len(ds))
+        shapes = set()
+        labels = []
+        for idx in range(n_check):
+            item = ds[idx]
+            shapes.add(item["image"].shape)
+            labels.append(item["label"])
+        assert shapes == {(3, args.image_size, args.image_size)}
+        print(
+            f"[Step 1.4 OK] HQReenactDataset verified on {n_check}/{len(ds)} '{args.split}' samples | "
+            f"tensor_shape={(3, args.image_size, args.image_size)} | "
+            f"labels(real={labels.count(0)}, fake={labels.count(1)}) | torch_installed={HAS_TORCH}"
+        )
+
+
+if __name__ == "__main__":
+    main()

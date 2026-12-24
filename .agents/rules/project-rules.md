@@ -41,3 +41,12 @@ Follow these rules in every Antigravity CLI (`agy`) session on this repository.
   - **Fast I/O:** Pack datasets as `.tar` shards on Drive and extract to local `/content/datasets/` at session start. Never stream tens of thousands of small PNGs directly over Google Drive FUSE.
   - **Lightweight checkpoints:** Save only trainable LN + linear head weights (`<1 MB`) + optimizer/scheduler state to Google Drive every epoch, and always support `--resume`.
 - **Thin notebooks only:** All ML logic lives in `src/deepfake_gen/` and `configs/*.yaml`. Notebooks in `colab/` should only mount Drive, `git pull`, unpack `.tar` shards, and run CLI entrypoints.
+
+## 5. Step-by-Step Folder Organization, Self-Documenting Scripts & Ordered Runners
+Follow this convention for **every project step** (Step 1, Step 2, Step 3, Step 4, Step 5):
+- **Explicit step folders:** Group each milestone under a clear, informative folder inside `src/deepfake_gen/` (e.g., `step01_data_preparation/`, `step02_ojha_baselines/`, `step03_gend_training/`, `step04_paired_and_ensembles/`, `step05_cross_generator_evaluation/`) plus a concise `README.md` inside each step folder.
+- **Explicit, ordered filenames:** Name scripts with a sortable step prefix and descriptive snake_case purpose (e.g., `s01_build_zero_leakage_manifest_and_protocols.py`, `s02_augmentations_and_degradation_suite.py`, `s03_face_crop_and_pack_colab_tar_shards.py`, `s04_pytorch_dataset_and_paired_batch_sampler.py`).
+- **Rich in-file commentaries & CLI usage docs:** Every script MUST include a clear top-of-file guide explaining its role, where to run it (Local CPU vs. Google Colab Pro), copy-paste CLI examples, and every CLI option, plus informative section banners and inline comments.
+- **Ordered master runner script per step:** Every step folder MUST include a Python orchestrator (`run_step0X_<name>_pipeline.py`) plus a simple root-level launcher (`run_step0X.py`, auto-switching to `.venv/bin/python3` if needed) so the user can always run a plain Ubuntu `python3 run_step0X.py ...` command directly, with `--dry-run` support and explicit **Local CPU vs. Google Colab Pro warnings**.
+- **Simple single-line `python3` commands in docs:** Always write plain, single-line Ubuntu `python3` commands in docstrings and READMEs (avoid long `python -m` paths or backslash line-continuations).
+- **Explicit output paths:** Organize generated artifacts under descriptive step folders (e.g., `runs/step01_data_preparation/{manifests,reports}/` and `shards/step01_hqreenact_<subset>_<variant>/`).
