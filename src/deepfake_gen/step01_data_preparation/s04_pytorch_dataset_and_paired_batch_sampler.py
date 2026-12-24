@@ -43,9 +43,23 @@ CLI OPTIONS
   --num-samples INT    Number of samples to load and validate (default: 16)
   --paired             Validate PairedBatchSampler on train split
   --batch-size INT     Batch size for paired check or PyTorch DataLoader check (default: 8)
+<<<<<<< HEAD
+<<<<<<< HEAD
+  --verify-all            Full end-to-end check (zero leakage, all 3 protocols, files check,
+                          augmentations + Sec. 4.6 degradations, and PyTorch DataLoader)
+  --max-verify-files INT  When --verify-all is set, check at most N files for existence
+                          (0 = check all files; use e.g. 64 on Google Drive FUSE for speed)
+  --output-json PATH      Optional JSON path to save the verification summary (e.g. on Google Drive)
+=======
   --verify-all         Full end-to-end check (zero leakage, all 3 protocols, all files present,
                        augmentations + Sec. 4.6 degradations, and PyTorch DataLoader when installed)
   --output-json PATH   Optional JSON path to save the verification summary (e.g. on Google Drive)
+>>>>>>> 4d514e3c4c319439a5d551f2b145bde5a19e7b22
+=======
+  --verify-all         Full end-to-end check (zero leakage, all 3 protocols, all files present,
+                       augmentations + Sec. 4.6 degradations, and PyTorch DataLoader when installed)
+  --output-json PATH   Optional JSON path to save the verification summary (e.g. on Google Drive)
+>>>>>>> 4d514e3c4c319439a5d551f2b145bde5a19e7b22
 """
 
 from __future__ import annotations
@@ -133,6 +147,16 @@ class HQReenactDataset(_DatasetBase):
             p = Path(p_str)
             if p.is_absolute():
                 resolved = p
+<<<<<<< HEAD
+<<<<<<< HEAD
+            elif self.root_dir is not None:
+                # Resolve directly without per-file .exists() syscalls (avoids slow Drive FUSE init).
+                resolved = self.root_dir / p
+            else:
+                resolved = p if p.exists() else (repo_root / p)
+=======
+=======
+>>>>>>> 4d514e3c4c319439a5d551f2b145bde5a19e7b22
             elif self.root_dir is not None and (self.root_dir / p).exists():
                 resolved = self.root_dir / p
             elif p.exists():
@@ -141,6 +165,10 @@ class HQReenactDataset(_DatasetBase):
                 resolved = self.root_dir / p
             else:
                 resolved = repo_root / p
+<<<<<<< HEAD
+>>>>>>> 4d514e3c4c319439a5d551f2b145bde5a19e7b22
+=======
+>>>>>>> 4d514e3c4c319439a5d551f2b145bde5a19e7b22
             resolved_paths.append(resolved)
 
         if verify_files:
@@ -392,7 +420,21 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument(
         "--verify-all",
         action="store_true",
+<<<<<<< HEAD
+<<<<<<< HEAD
+        help="Run full end-to-end verification (zero leakage, all 3 protocols, files check, degradations, PyTorch DataLoader).",
+    )
+    parser.add_argument(
+        "--max-verify-files",
+        type=int,
+        default=0,
+        help="When --verify-all is set, verify existence of at most N files (0 = all files; e.g. 64 for fast Drive FUSE checks).",
+=======
         help="Run full end-to-end verification (zero leakage, all 3 protocols, all files, degradations, PyTorch DataLoader).",
+>>>>>>> 4d514e3c4c319439a5d551f2b145bde5a19e7b22
+=======
+        help="Run full end-to-end verification (zero leakage, all 3 protocols, all files, degradations, PyTorch DataLoader).",
+>>>>>>> 4d514e3c4c319439a5d551f2b145bde5a19e7b22
     )
     parser.add_argument(
         "--output-json",
@@ -420,15 +462,48 @@ def main(argv: list[str] | None = None) -> None:
 
         tfm = build_train_augmentations(image_size=args.image_size, seed=42)
         output_fmt: Literal["torch", "numpy"] = "torch" if HAS_TORCH else "numpy"
+<<<<<<< HEAD
+<<<<<<< HEAD
+        check_all = args.max_verify_files <= 0
+=======
+>>>>>>> 4d514e3c4c319439a5d551f2b145bde5a19e7b22
+=======
+>>>>>>> 4d514e3c4c319439a5d551f2b145bde5a19e7b22
         ds_all = HQReenactDataset(
             manifest=full_df,
             root_dir=args.root_dir,
             transform=tfm,
             output_format=output_fmt,
+<<<<<<< HEAD
+<<<<<<< HEAD
+            verify_files=check_all,
+        )
+
+        # When --max-verify-files N > 0 (e.g. on Google Drive FUSE), verify a stratified sample of N files.
+        files_checked = len(ds_all)
+        if not check_all:
+            n_check_files = min(int(args.max_verify_files), len(ds_all))
+            rng = np.random.default_rng(42)
+            sample_idx = rng.choice(len(ds_all), size=n_check_files, replace=False)
+            missing = [str(ds_all._paths[int(i)]) for i in sample_idx if not ds_all._paths[int(i)].is_file()]
+            if missing:
+                raise FileNotFoundError(
+                    f"{len(missing)}/{n_check_files} sampled image(s) missing (e.g. {missing[0]})."
+                )
+            files_checked = n_check_files
+
+        # Verify GenD Sec. 4.6 evaluation degradation suite on the first image.
+=======
+=======
+>>>>>>> 4d514e3c4c319439a5d551f2b145bde5a19e7b22
             verify_files=True,
         )
 
         # Verify GenD Sec. 4.6 evaluation degradation suite on the first unpacked image.
+<<<<<<< HEAD
+>>>>>>> 4d514e3c4c319439a5d551f2b145bde5a19e7b22
+=======
+>>>>>>> 4d514e3c4c319439a5d551f2b145bde5a19e7b22
         suite = build_eval_degradation_suite(image_size=args.image_size)
         with Image.open(ds_all._paths[0]) as first_im:
             rgb_im = first_im.convert("RGB")
@@ -465,6 +540,13 @@ def main(argv: list[str] | None = None) -> None:
             "manifest": str(args.manifest),
             "root_dir": str(args.root_dir) if args.root_dir else None,
             "num_images": int(len(full_df)),
+<<<<<<< HEAD
+<<<<<<< HEAD
+            "files_existence_checked": int(files_checked),
+=======
+>>>>>>> 4d514e3c4c319439a5d551f2b145bde5a19e7b22
+=======
+>>>>>>> 4d514e3c4c319439a5d551f2b145bde5a19e7b22
             "split_counts": {
                 sp: int((full_df["split"] == sp).sum()) for sp in ("train", "val", "test")
             },

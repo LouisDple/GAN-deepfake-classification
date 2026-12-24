@@ -709,6 +709,14 @@ def test_s04_verify_all_and_colab_notebook_golden_rules(tmp_path: Path) -> None:
             "--batch-size",
             "16",
             "--verify-all",
+<<<<<<< HEAD
+<<<<<<< HEAD
+            "--max-verify-files",
+            "16",
+=======
+>>>>>>> 4d514e3c4c319439a5d551f2b145bde5a19e7b22
+=======
+>>>>>>> 4d514e3c4c319439a5d551f2b145bde5a19e7b22
             "--output-json",
             str(out_json),
         ]
@@ -717,6 +725,48 @@ def test_s04_verify_all_and_colab_notebook_golden_rules(tmp_path: Path) -> None:
     report = json.loads(out_json.read_text(encoding="utf-8"))
     assert report["status"] == "PASS"
     assert report["num_images"] == 120
+<<<<<<< HEAD
+<<<<<<< HEAD
+    assert report["files_existence_checked"] == 16
+    assert report["protocols_verified"] == {"one_to_five": 6, "nested_loao": 6, "cross_family": 2}
+    assert report["eval_degradations_verified"] == 14
+
+    # 2) Verify BOTH Colab notebooks obey Golden Rule #1 (<= 5 cells) and have valid Python syntax
+    for nb_name in (
+        "01_step01_data_preparation_and_verify.ipynb",
+        "01_step01_simple_no_tar.ipynb",
+    ):
+        nb_path = resolve_repo_root() / "colab" / nb_name
+        assert nb_path.is_file()
+        nb = json.loads(nb_path.read_text(encoding="utf-8"))
+        assert len(nb["cells"]) <= 5
+        full_source = "\n".join("".join(c["source"]) for c in nb["cells"])
+        assert "LouisDple/GAN-deepfake-classification" in full_source
+        assert (
+            "deepfake_gen.step01_data_preparation.s04_pytorch_dataset_and_paired_batch_sampler"
+            in full_source
+        )
+        if nb_name == "01_step01_simple_no_tar.ipynb":
+            non_comment_code = "\n".join(
+                line
+                for c in nb["cells"]
+                for line in c["source"]
+                if not line.lstrip().startswith("#")
+            )
+            assert "tarfile" not in non_comment_code
+            assert '"tar"' not in non_comment_code
+            assert "--max-verify-files" in non_comment_code
+        for cell in nb["cells"]:
+            if cell["cell_type"] == "code":
+                py_lines = [
+                    line
+                    for line in cell["source"]
+                    if not line.lstrip().startswith("!") and not line.lstrip().startswith("--")
+                ]
+                ast.parse("".join(py_lines))
+=======
+=======
+>>>>>>> 4d514e3c4c319439a5d551f2b145bde5a19e7b22
     assert report["protocols_verified"] == {"one_to_five": 6, "nested_loao": 6, "cross_family": 2}
     assert report["eval_degradations_verified"] == 14
 
@@ -737,6 +787,10 @@ def test_s04_verify_all_and_colab_notebook_golden_rules(tmp_path: Path) -> None:
                 if not line.lstrip().startswith("!") and not line.lstrip().startswith("--")
             ]
             ast.parse("".join(py_lines))
+<<<<<<< HEAD
+>>>>>>> 4d514e3c4c319439a5d551f2b145bde5a19e7b22
+=======
+>>>>>>> 4d514e3c4c319439a5d551f2b145bde5a19e7b22
 
 
 # ---------------------------------------------------------------------------
