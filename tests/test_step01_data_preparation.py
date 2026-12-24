@@ -65,8 +65,9 @@ from deepfake_gen.step01_data_preparation.s03_face_crop_and_pack_colab_tar_shard
 from deepfake_gen.step01_data_preparation.s04_pytorch_dataset_and_paired_batch_sampler import (
     HQReenactDataset,
     PairedBatchSampler,
+    main as s04_main,
 )
-from deepfake_gen.utils.io import load_yaml_config
+from deepfake_gen.utils.io import load_yaml_config, resolve_repo_root
 
 ALL_ATTACKS = [
     ("DaGAN", "warping", "dagan", "DaGAN"),
@@ -672,6 +673,70 @@ def test_step01_runner_command_order_and_dry_run(tmp_path: Path, capsys) -> None
     captured = capsys.readouterr().out
     assert "[DRY RUN]" in captured
     assert "COLAB PRO HANDOFF WARNING" in captured
+
+
+def test_s04_verify_all_and_colab_notebook_golden_rules(tmp_path: Path) -> None:
+    import ast
+    import json
+
+    # 1) Verify s04 --verify-all end-to-end on unpacked shards (matches Colab Cell 4)
+    fake_root, real_root, _ = _create_tiny_hqreenact_on_disk(tmp_path, n_per_attack=10, size=64)
+    catalog = scan_hqreenact(fake_root=fake_root, real_root=real_root)
+    subset_df, _ = build_subset_manifest(
+        subset="fast_debug",
+        catalog=catalog,
+        n_fake_per_attack=10,
+        n_real_per_attack=10,
+        seed=42,
+    )
+    packed = pack_subset_to_tar_shards(
+        manifest_df=subset_df,
+        output_dir=tmp_path / "shards",
+        subset_name="tiny_colab",
+        face_crop=True,
+        image_size=224,
+    )
+    unpack_dir = tmp_path / "unpacked"
+    unpacked_manifest = unpack_tar_shards(packed["shard_paths"], unpack_dir)
+    out_json = tmp_path / "reports" / "colab_verify.json"
+
+    s04_main(
+        [
+            "--manifest",
+            str(unpacked_manifest),
+            "--root-dir",
+            str(unpack_dir),
+            "--batch-size",
+            "16",
+            "--verify-all",
+            "--output-json",
+            str(out_json),
+        ]
+    )
+    assert out_json.is_file()
+    report = json.loads(out_json.read_text(encoding="utf-8"))
+    assert report["status"] == "PASS"
+    assert report["num_images"] == 120
+    assert report["protocols_verified"] == {"one_to_five": 6, "nested_loao": 6, "cross_family": 2}
+    assert report["eval_degradations_verified"] == 14
+
+    # 2) Verify Colab notebook obeys Golden Rule #1 (<= 5 cells) and has valid Python syntax
+    nb_path = resolve_repo_root() / "colab" / "01_step01_data_preparation_and_verify.ipynb"
+    assert nb_path.is_file()
+    nb = json.loads(nb_path.read_text(encoding="utf-8"))
+    assert len(nb["cells"]) <= 5
+    full_source = "\n".join("".join(c["source"]) for c in nb["cells"])
+    assert "LouisDple/GAN-deepfake-classification" in full_source
+    assert "deepfake_gen.step01_data_preparation.s04_pytorch_dataset_and_paired_batch_sampler" in full_source
+    for cell in nb["cells"]:
+        if cell["cell_type"] == "code":
+            # Strip Colab shell bangs ("!...") before AST syntax validation
+            py_lines = [
+                line
+                for line in cell["source"]
+                if not line.lstrip().startswith("!") and not line.lstrip().startswith("--")
+            ]
+            ast.parse("".join(py_lines))
 
 
 # ---------------------------------------------------------------------------

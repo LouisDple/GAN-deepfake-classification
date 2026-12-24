@@ -42,12 +42,16 @@ CLI OPTIONS
   --image-size INT     Resize target for GenD train transform check (default: 224)
   --num-samples INT    Number of samples to load and validate (default: 16)
   --paired             Validate PairedBatchSampler on train split
-  --batch-size INT     Even batch size when --paired is enabled (default: 8)
+  --batch-size INT     Batch size for paired check or PyTorch DataLoader check (default: 8)
+  --verify-all         Full end-to-end check (zero leakage, all 3 protocols, all files present,
+                       augmentations + Sec. 4.6 degradations, and PyTorch DataLoader when installed)
+  --output-json PATH   Optional JSON path to save the verification summary (e.g. on Google Drive)
 """
 
 from __future__ import annotations
 
 import argparse
+import json
 from collections import defaultdict
 from pathlib import Path
 from typing import Any, Callable, Iterator, Literal
@@ -57,15 +61,19 @@ import pandas as pd
 from PIL import Image
 
 from deepfake_gen.step01_data_preparation.s01_build_zero_leakage_manifest_and_protocols import (
+    get_fold_masks,
+    get_protocol_folds,
     load_manifest,
+    verify_zero_subject_leakage,
 )
 from deepfake_gen.step01_data_preparation.s02_augmentations_and_degradation_suite import (
     CLIP_MEAN,
     CLIP_STD,
     ToNormalizedArray,
+    build_eval_degradation_suite,
     build_train_augmentations,
 )
-from deepfake_gen.utils.io import resolve_repo_root
+from deepfake_gen.utils.io import detect_runtime_env, resolve_repo_root
 
 try:
     import torch  # type: ignore[import-not-found]
@@ -375,15 +383,119 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--image-size", type=int, default=224, help="Augmented image size (default: 224).")
     parser.add_argument("--num-samples", type=int, default=16, help="Samples to load (default: 16).")
     parser.add_argument("--paired", action="store_true", help="Verify PairedBatchSampler on train pairs.")
-    parser.add_argument("--batch-size", type=int, default=8, help="Batch size for paired check (default: 8).")
+    parser.add_argument(
+        "--batch-size",
+        type=int,
+        default=8,
+        help="Batch size for paired check or PyTorch DataLoader check (default: 8).",
+    )
+    parser.add_argument(
+        "--verify-all",
+        action="store_true",
+        help="Run full end-to-end verification (zero leakage, all 3 protocols, all files, degradations, PyTorch DataLoader).",
+    )
+    parser.add_argument(
+        "--output-json",
+        default=None,
+        help="Optional JSON path to save verification summary (useful for saving results to Google Drive).",
+    )
     return parser.parse_args(argv)
 
 
 def main(argv: list[str] | None = None) -> None:
     args = _parse_args(argv)
-    df = load_manifest(args.manifest)
-    if args.split != "all":
-        df = df[df["split"] == args.split].reset_index(drop=True)
+    full_df = load_manifest(args.manifest)
+
+    if args.verify_all:
+        env = detect_runtime_env()
+        leak_summary = verify_zero_subject_leakage(full_df)
+
+        protocol_counts: dict[str, int] = {}
+        for proto in ("one_to_five", "nested_loao", "cross_family"):
+            folds = get_protocol_folds(proto)
+            for fold in folds:
+                masks = get_fold_masks(full_df, fold, real_policy="matched_attack")
+                assert masks["train"].any() and masks["val"].any() and masks["test"].any()
+            protocol_counts[proto] = len(folds)
+
+        tfm = build_train_augmentations(image_size=args.image_size, seed=42)
+        output_fmt: Literal["torch", "numpy"] = "torch" if HAS_TORCH else "numpy"
+        ds_all = HQReenactDataset(
+            manifest=full_df,
+            root_dir=args.root_dir,
+            transform=tfm,
+            output_format=output_fmt,
+            verify_files=True,
+        )
+
+        # Verify GenD Sec. 4.6 evaluation degradation suite on the first unpacked image.
+        suite = build_eval_degradation_suite(image_size=args.image_size)
+        with Image.open(ds_all._paths[0]) as first_im:
+            rgb_im = first_im.convert("RGB")
+            for deg_fn in suite.values():
+                deg_out = deg_fn(rgb_im)
+                assert deg_out.size == (args.image_size, args.image_size)
+
+        batch_shape: list[int]
+        gpu_batch_dtype: str | None = None
+        if HAS_TORCH:
+            bs = min(args.batch_size, len(ds_all))
+            loader = build_dataloader(
+                ds_all,
+                batch_size=bs,
+                shuffle=True,
+                paired=False,
+                num_workers=0,
+                seed=42,
+            )
+            batch = next(iter(loader))
+            imgs = batch["image"]
+            batch_shape = list(imgs.shape)
+            if torch.cuda.is_available():
+                target_dtype = torch.bfloat16 if torch.cuda.is_bf16_supported() else torch.float16
+                _ = imgs.to(device="cuda", dtype=target_dtype)
+                gpu_batch_dtype = str(target_dtype).replace("torch.", "")
+        else:
+            n_check = min(args.num_samples, len(ds_all))
+            first_item = ds_all[0]
+            batch_shape = [n_check, *list(first_item["image"].shape)]
+
+        summary = {
+            "status": "PASS",
+            "manifest": str(args.manifest),
+            "root_dir": str(args.root_dir) if args.root_dir else None,
+            "num_images": int(len(full_df)),
+            "split_counts": {
+                sp: int((full_df["split"] == sp).sum()) for sp in ("train", "val", "test")
+            },
+            "unique_subject_ids_per_split": leak_summary,
+            "protocols_verified": protocol_counts,
+            "eval_degradations_verified": len(suite),
+            "torch_installed": HAS_TORCH,
+            "batch_shape": batch_shape,
+            "gpu_batch_dtype": gpu_batch_dtype,
+            "runtime": env,
+        }
+
+        if args.output_json:
+            out_path = Path(args.output_json)
+            out_path.parent.mkdir(parents=True, exist_ok=True)
+            out_path.write_text(json.dumps(summary, indent=2), encoding="utf-8")
+            print(f"[Step 1.4 OK] Saved verification JSON -> {out_path}")
+
+        print(
+            f"[Step 1.4 OK] Full end-to-end verification PASSED on {len(full_df)} images | "
+            f"zero leakage={leak_summary} | protocols={protocol_counts} | "
+            f"degradations={len(suite)} | batch_shape={batch_shape} | "
+            f"gpu={env['gpu_name'] or 'CPU'} ({gpu_batch_dtype or 'float32'})"
+        )
+        return
+
+    df = (
+        full_df[full_df["split"] == args.split].reset_index(drop=True)
+        if args.split != "all"
+        else full_df
+    )
 
     tfm = build_train_augmentations(image_size=args.image_size, seed=42)
     ds = HQReenactDataset(
