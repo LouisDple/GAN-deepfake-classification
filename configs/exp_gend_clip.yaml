@@ -1,0 +1,65 @@
+# Step 3 — GenD (Yermakov et al., 2025) LayerNorm-Only PEFT Configuration for CLIP ViT-L/14.
+# Freezes 99.97% of OpenAI CLIP ViT-L/14 (1024-d pre-projection CLS token) and trains ONLY
+# nn.LayerNorm affine parameters + a linear classification head with hyperspherical
+# alignment & uniformity regularization (L = CE + alpha_align * L_align + beta_uniform * L_uniform).
+# Supports ${ENV_VAR:default} expansion via deepfake_gen.utils.io.load_yaml_config.
+
+experiment:
+  name: "step03_gend_clip_vit_l14"
+  step: "step03_gend_training"
+  description: "GenD LayerNorm-only PEFT + hyperspherical alignment/uniformity on OpenAI CLIP ViT-L/14 (1024-d pre-projection CLS)"
+
+paths:
+  runs_root: "${DFG_RUNS_ROOT:runs}"
+  step02_results_root: "${DFG_RUNS_ROOT:runs}/step02_ojha_baselines/results"
+  step03_runs_root: "${DFG_RUNS_ROOT:runs}/step03_gend_training"
+
+model:
+  backbone: "clip_vit_l14"
+  ablation: "full_gend"
+  l2_normalize: true
+  num_classes: 2
+  feature_dim: 1024
+
+loss:
+  alpha_align: 0.1
+  beta_uniform: 0.5
+  uniform_t: 2.0
+
+training:
+  subset: "dev"
+  seed: 42
+  optimizer: "adam"
+  betas: [0.9, 0.999]
+  weight_decay: 0.0
+  lr_min: 1.0e-5
+  lr_max: 3.0e-4
+  warmup_epochs: 1
+  decay_epochs: 9
+  cycles: 2
+  total_epochs: 20
+  effective_batch_size: 128
+  t4_micro_batch_size: 64
+  num_workers: 2
+  face_crop: false
+  crop_margin: 1.3
+  image_size: 224
+  augmentations:
+    hflip_p: 0.5
+    affine_p: 0.5
+    blur_p: 0.5
+    color_jitter_p: 0.5
+    jpeg_p: 0.5
+    jpeg_quality: [40, 100]
+
+evaluation:
+  real_policy: "matched_attack"
+  degradations:
+    - "clean"
+    - "jpeg_q80"
+    - "jpeg_q60"
+    - "jpeg_q40"
+    - "blur_sigma_1"
+    - "blur_sigma_2"
+    - "resize_112"
+    - "resize_64"
