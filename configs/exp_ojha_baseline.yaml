@@ -1,0 +1,65 @@
+# Step 2 — UniversalFakeDetect (Ojha et al., CVPR 2023) Frozen ViT-L/14 Baseline Configuration.
+# Supports ${ENV_VAR:default} expansion via deepfake_gen.utils.io.load_yaml_config.
+
+experiment:
+  name: "step02_ojha_baselines"
+  seed: 42
+  datasets_config: "configs/datasets.yaml"
+  subset: "dev"
+  runs_dir: "${DFG_RUNS_ROOT:runs}/step02_ojha_baselines"
+
+backbones:
+  # Primary Ojha & GenD backbone: pre-projection 1024-d CLS token (OpenAI CLIP ViT-L/14)
+  clip_vit_l14:
+    enabled: true
+    provider: "open_clip"
+    model_name: "ViT-L-14"
+    pretrained: "openai"
+    hf_fallback: "openai/clip-vit-large-patch14"
+    feature_dim: 1024
+    image_size: 224
+    normalization: "clip"
+    pre_projection_cls: true
+  # Secondary geometric backbone: 1024-d CLS token (DINOv2 ViT-L/14)
+  dinov2_vit_l14:
+    enabled: true
+    provider: "timm"
+    model_name: "vit_large_patch14_dinov2.lvd142m"
+    hf_fallback: "facebook/dinov2-large"
+    feature_dim: 1024
+    image_size: 224
+    normalization: "imagenet"
+    pre_projection_cls: true
+
+extraction:
+  batch_size: 128
+  num_workers: 2
+  dtype: "auto"          # bfloat16 on L4/A100, float16 on T4, float32 on CPU
+  save_dtype: "float16"  # ~24 MB for 12,000 x 1024 dev features
+  l2_normalize: true
+  degradations:
+    - "clean"
+    - "jpeg_q80"
+    - "jpeg_q60"
+    - "jpeg_q40"
+    - "blur_sigma_1"
+    - "blur_sigma_2"
+    - "resize_112"
+    - "resize_64"
+
+classifiers:
+  cosine_knn:
+    k_values: [1, 3, 5, 9]
+    scoring_mode: "class_margin"   # Continuous top-k fake-sim minus top-k real-sim margin
+    chunk_size: 1024
+  linear_probe:
+    c_grid: [0.01, 0.1, 1.0, 10.0, 100.0]
+    max_iter: 1000
+
+evaluation:
+  protocols:
+    - "one_to_five"
+    - "nested_loao"
+    - "cross_family"
+  real_policy: "matched_attack"
+  save_plots: true

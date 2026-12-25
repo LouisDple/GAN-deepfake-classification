@@ -13,17 +13,18 @@ Because your Ubuntu project folder (`/home/depelley-louis/Documents/MonDrive/sy2
 
 | What | Where it lives | Why |
 | :--- | :--- | :--- |
-| **Python code, YAML configs, unit tests, thin notebooks** (`src/`, `configs/`, `tests/`, `colab/`, `run_step01.py`) | **GitHub** (`git push` / `git pull`) | Fast local SSD clone on Colab (`/content/GAN-deepfake-classification`), full version control, and zero Drive FUSE corruption of `.git/`. |
+| **Python code, YAML configs, unit tests, thin notebooks** (`src/`, `configs/`, `tests/`, `colab/`, `run_step01.py`, `run_step02.py`) | **GitHub** (`git push` / `git pull`) | Fast local SSD clone on Colab (`/content/GAN-deepfake-classification`), full version control, and zero Drive FUSE corruption of `.git/`. |
 | **Dataset `.tar` shards, manifests, reports, CSV metrics, plots & `<1 MB` checkpoints** (`shards/`, `runs/`) | **Synced Google Drive** (`.gitignore`d from GitHub) | Never bloats GitHub, survives Colab disconnects, and **automatically syncs back to your Ubuntu machine** under `MonDrive/sy23/projet/githubrepo/{shards,runs}/`. |
 
 ---
 
-## Available Step 1 Notebooks (Choose One)
+## Available Colab Notebooks
 
-| Notebook | When to Use | `.tar` Needed? |
-| :--- | :--- | :---: |
-| [01_step01_simple_no_tar.ipynb](01_step01_simple_no_tar.ipynb) *(Easiest — Start Here!)* | Runs directly on your synced Drive `data/` + `manifest.csv` (~1 MB) with zero `.tar` packing or `tar -xf`. | **No** |
-| [01_step01_data_preparation_and_verify.ipynb](01_step01_data_preparation_and_verify.ipynb) *(Optional High-Speed SSD Mode)* | Copies `.tar` shards to `/content/datasets/` for faster multi-epoch GPU training once you're ready for Steps 2–3. | Yes |
+| Step | Notebook | When to Use | `.tar` Needed? |
+| :---: | :--- | :--- | :---: |
+| **Step 1** | [01_step01_simple_no_tar.ipynb](01_step01_simple_no_tar.ipynb) *(Easiest — Start Here!)* | Runs directly on your synced Drive `data/` + `manifest.csv` (~1 MB) with zero `.tar` packing or `tar -xf`. | **No** |
+| **Step 1** | [01_step01_data_preparation_and_verify.ipynb](01_step01_data_preparation_and_verify.ipynb) *(Optional High-Speed SSD Mode)* | Copies `.tar` shards to `/content/datasets/` for faster multi-epoch GPU training once you're ready for Step 3+. | Yes |
+| **Step 2** | [02_step02_ojha_baselines_no_tar.ipynb](02_step02_ojha_baselines_no_tar.ipynb) *(Ojha Frozen ViT-L/14 Baselines)* | Extracts resumable `float16` `.npy` caches (~24 MB each) for `CLIP ViT-L/14` & `DINOv2 ViT-L/14` across all degradations and evaluates Cosine k-NN + Linear Probe on all 3 cross-generator protocols. | **No** |
 
 ---
 
@@ -54,3 +55,28 @@ git push origin main
    - **Cell 5:** Confirms `runs/step01_data_preparation/reports/colab_step01_dev_notar_verification.json` is saved on Drive — which **automatically syncs back to your Ubuntu machine**.
 
 > **Tip:** If you want to test unpushed local edits on Colab before `git push`, simply change `CODE_SOURCE = "drive"` in Cell 1 (it copies your synced code safely to `/content/` SSD without touching `.git` on Drive).
+
+---
+
+## Step 2 Workflow — Ojha Frozen ViT-L/14 Baselines (`CLIP` & `DINOv2`, Zero-`.tar`)
+
+### A. Quick Local CPU Check on Ubuntu
+```bash
+# Preview ordered Step 2 commands & verify Colab handoff warnings locally (zero downloads)
+python3 run_step02.py --backbones dummy_cpu --subset fast_debug --dry-run
+```
+
+### B. Run Feature Extraction & Evaluation on Google Colab Pro (`L4` or `A100` GPU)
+1. Open [02_step02_ojha_baselines_no_tar.ipynb](02_step02_ojha_baselines_no_tar.ipynb) in Google Colab and select **L4 GPU** (or **A100 GPU**).
+2. Run **Cells 1 → 5** in order:
+   - **Cell 1:** Mounts Drive, auto-detects `githubrepo`, checks GPU (`bfloat16` on L4/A100), configures `SUBSET`, `BACKBONES`, and `DEGRADATIONS`.
+   - **Cell 2:** Clones/pulls `main` onto `/content/`, installs `.[dev]`, `open-clip-torch`, `timm`, and `matplotlib`, and runs `tests/test_smoke.py`.
+   - **Cell 3:** Reuses your synced Step 1 manifest CSV directly (no `.tar` anywhere) and normalizes paths into `/content/manifest_colab.csv`.
+   - **Cell 4:** Runs one CLI command (`run_step02_ojha_baselines_pipeline`) executing `s01 -> s02 -> s04` and writing resumable `.npy` caches (~24 MB each), CSV metrics, plots, and `ojha_step02_summary.md` directly to Drive.
+   - **Cell 5:** Displays each backbone's `ojha_step02_summary.md` and lists all saved artifacts auto-synced back to Ubuntu.
+
+### C. Fast Local Re-Evaluation on Ubuntu CPU (Using Synced `.npy` Caches)
+Once Colab Pro finishes and Google Drive syncs `runs/step02_ojha_baselines/features/` back to your laptop, you can re-run Step 2.4 evaluation locally in seconds without a GPU:
+```bash
+python3 run_step02.py --subset dev --skip-extract
+```
