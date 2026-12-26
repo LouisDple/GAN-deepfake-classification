@@ -13,7 +13,7 @@ Because your Ubuntu project folder (`/home/depelley-louis/Documents/MonDrive/sy2
 
 | What | Where it lives | Why |
 | :--- | :--- | :--- |
-| **Python code, YAML configs, unit tests, thin notebooks** (`src/`, `configs/`, `tests/`, `colab/`, `run_step01.py`, `run_step02.py`, `run_step03.py`) | **GitHub** (`git push` / `git pull`) | Fast local SSD clone on Colab (`/content/GAN-deepfake-classification`), full version control, and zero Drive FUSE corruption of `.git/`. |
+| **Python code, YAML configs, unit tests, thin notebooks** (`src/`, `configs/`, `tests/`, `colab/`, `run_step01.py`, `run_step02.py`, `run_step03.py`, `run_step04_05.py`) | **GitHub** (`git push` / `git pull`) | Fast local SSD clone on Colab (`/content/GAN-deepfake-classification`), full version control, and zero Drive FUSE corruption of `.git/`. |
 | **Dataset `.tar` shards, manifests, reports, CSV metrics, plots & `<1 MB` checkpoints** (`shards/`, `runs/`) | **Synced Google Drive** (`.gitignore`d from GitHub) | Never bloats GitHub, survives Colab disconnects, and **automatically syncs back to your Ubuntu machine** under `MonDrive/sy23/projet/githubrepo/{shards,runs}/`. |
 
 ---
@@ -26,6 +26,7 @@ Because your Ubuntu project folder (`/home/depelley-louis/Documents/MonDrive/sy2
 | **Step 1** | [01_step01_data_preparation_and_verify.ipynb](01_step01_data_preparation_and_verify.ipynb) *(Optional High-Speed SSD Mode)* | Copies `.tar` shards to `/content/datasets/` for faster multi-epoch GPU training once you're ready for Step 3+. | Yes |
 | **Step 2** | [02_step02_ojha_baselines_no_tar.ipynb](02_step02_ojha_baselines_no_tar.ipynb) *(Ojha Frozen ViT-L/14 Baselines)* | Extracts resumable `float16` `.npy` caches (~24 MB each) for `CLIP ViT-L/14` & `DINOv2 ViT-L/14` across all degradations and evaluates Cosine k-NN + Linear Probe on all 3 cross-generator protocols. | **No** |
 | **Step 3** | [03_step03_gend_training.ipynb](03_step03_gend_training.ipynb) *(GenD Core — LN-Tuning + L2 UA)* | Unpacks your pre-built `DRIVE_PROJECT_DIR/data.tar.gz` (~7.2 GB) once to local `/content/data/` SSD (~20s) for fast 20-epoch `bfloat16` training, saving `<1 MB` resumable checkpoints (`last.pt`, `best_crossgen.pt`) + Table 6 ablation scoreboard vs. Step 2 directly to Drive. | Uses `data.tar.gz` |
+| **Steps 4–5** | [04_step04_05_ensemble_patchcam_and_scoreboard.ipynb](04_step04_05_ensemble_patchcam_and_scoreboard.ipynb) *(Final Ensembling, L6→L24 Face Heatmaps & BIOSIG 2026 Scoreboard)* | Combines Step 3 `GenD-CLIP + GenD-DINOv2` via zero-cost probability ensembling, generates strategic multi-layer (`L6 → L12 → L18 → L24`) face-overlay Patch-CAM heatmaps + `CAM_bord_%` curves, and builds the final master scoreboard & 4 figures benchmarked verbatim against the original HQReenact paper (BIOSIG 2026). | Uses `data.tar.gz` |
 
 ---
 
@@ -100,3 +101,25 @@ python3 run_step03.py --backbone dummy_cpu --subset fast_debug --dry-run --devic
    - **Cell 3:** Copies your pre-built `DRIVE_PROJECT_DIR/data.tar.gz` to `/content/`, extracts once into `/content/data/` (skipped automatically on subsequent runs in the same session!), deletes the temporary `/content/data.tar.gz`, and prepares `/content/manifest_colab.csv`.
    - **Cell 4:** Runs one CLI command (`run_step03_gend_training_pipeline --root-dir /content --resume`) executing `s01 -> s02 -> s03 -> s04` and saving lightweight `<1 MB` checkpoints (`last.pt`, `best_crossgen.pt`), `history.csv`, and Table 6 comparison reports vs. Step 2 directly to Drive.
    - **Cell 5:** Verifies `<1 MB` checkpoint sizes and displays `gend_step03_summary.md` (auto-synced back to Ubuntu).
+
+---
+
+## Steps 4 & 5 Workflow — Ensembling, Strategic Multi-Layer Face Patch-CAM & Final Scoreboard
+
+### A. Quick Local CPU Check & Scoreboard Rebuild on Ubuntu
+```bash
+# Preview ordered Steps 4 & 5 commands locally (instant, zero GPU)
+python3 run_step04_05.py --dry-run --device cpu
+
+# Rebuild final scoreboard & HQReenact BIOSIG 2026 benchmark locally from synced Drive CSVs (~1s)
+python3 run_step04_05.py --skip-gpu-eval
+```
+
+### B. Full GPU Ensembling, L6→L24 Face Heatmaps & High-DPI Figures on Google Colab Pro
+1. Open [04_step04_05_ensemble_patchcam_and_scoreboard.ipynb](04_step04_05_ensemble_patchcam_and_scoreboard.ipynb) in Google Colab and select **L4 GPU** (or **A100 GPU**).
+2. Run **Cells 1 → 5** in order:
+   - **Cell 1:** Mounts Drive, auto-detects `githubrepo`, configures `PROTOCOL`, `DEGRADATION_PRESET` (`"full"` = all 14 GenD Fig. 5 conditions), `PATCH_CAM_LAYERS = "6,12,18,24"`, and optional `RETRAIN_LATENT_TO_WARPING_LOGIT_SCALE = False`.
+   - **Cell 2:** Clones/pulls `main` onto `/content/`, installs `.[dev]`, `open-clip-torch`, `timm`, and `matplotlib`, and runs `tests/test_smoke.py`.
+   - **Cell 3:** Reuses your existing `DRIVE_PROJECT_DIR/data.tar.gz` unpacked to local `/content/data/` SSD (~20s once per session) and writes `/content/manifest_colab.csv`.
+   - **Cell 4:** Runs `run_step04_05_final_evaluation_pipeline` executing `s01 (CLIP+DINOv2 Ensemble) -> s02 (L6->L24 Face-Overlay Patch-CAM) -> s03 (Optional FFHQ Paired Check) -> s04 (Final Scoreboard + BIOSIG 2026 Comparison + 4 Figures)` straight into Drive.
+   - **Cell 5:** Displays `final_master_scoreboard.md`, all 4 scoreboard figures, and sample `L6 → L24` face-overlay heatmaps inline (auto-synced back to Ubuntu!).
