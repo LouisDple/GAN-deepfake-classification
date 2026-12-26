@@ -1,0 +1,115 @@
+# Steps 4 & 5 — Final Cross-Generator Evaluation, Multi-Backbone Probability Ensembling,
+# Strategic Multi-Layer Face Patch-CAM Diagnostics & Original HQReenact Paper Benchmarking.
+# Supports ${ENV_VAR:default} expansion via deepfake_gen.utils.io.load_yaml_config.
+
+experiment:
+  name: "step04_05_final_cross_generator_evaluation"
+  step: "step04_05_final_evaluation"
+  description: >
+    Zero-cost GenD-CLIP + GenD-DINOv2 probability ensembling, strategic multi-layer
+    (L6 -> L12 -> L18 -> L24) face-overlay Patch-CAM border-energy diagnostics,
+    optional toggleable Phase 4 FFHQ paired training helper, and publication-grade
+    final scoreboard benchmarked against the original HQReenact paper (BIOSIG 2026).
+
+paths:
+  runs_root: "${DFG_RUNS_ROOT:runs}"
+  step02_results_root: "${DFG_RUNS_ROOT:runs}/step02_ojha_baselines/results"
+  step03_runs_root: "${DFG_RUNS_ROOT:runs}/step03_gend_training"
+  step04_05_runs_root: "${DFG_RUNS_ROOT:runs}/step04_05_final_evaluation"
+  ffhq_256_root: "${DFG_FFHQ_ROOT:data/ffhq_256}"
+
+ensemble:
+  backbones:
+    - "clip_vit_l14"
+    - "dinov2_vit_l14"
+  ablation: "full_gend"
+  weights: [0.5, 0.5]
+  tune_weights_on_val: true
+  weight_grid: [0.0, 0.25, 0.5, 0.75, 1.0]
+  real_policy: "matched_attack"
+
+degradations:
+  fast_degradations:
+    - "clean"
+    - "jpeg_q80"
+    - "jpeg_q60"
+    - "jpeg_q40"
+    - "blur_sigma_1"
+    - "blur_sigma_2"
+    - "resize_112"
+    - "resize_64"
+  full_degradations:
+    - "clean"
+    - "blur_sigma_0.5"
+    - "blur_sigma_1"
+    - "blur_sigma_1.5"
+    - "blur_sigma_2"
+    - "blur_sigma_3"
+    - "jpeg_q100"
+    - "jpeg_q80"
+    - "jpeg_q60"
+    - "jpeg_q40"
+    - "jpeg_q20"
+    - "resize_224"
+    - "resize_112"
+    - "resize_64"
+
+patch_cam:
+  n_images: 24
+  strategic_layers: [6, 12, 18, 24]
+  center_frac: 0.58
+  phase2_baseline_border_pct_range: [55.0, 81.0]
+  n_example_faces_per_attack: 1
+  seed: 42
+
+# Exact verbatim D-EER (%) benchmarks verified directly from the original HQReenact paper:
+# Facereenactment_Dataset.pdf (BIOSIG 2026) — Tables 2 & 3 and Figures 4 & 5.
+paper_reference_hqreenact_biosig2026:
+  citation: "HQReenact Face Reenactment Dataset Paper (BIOSIG 2026, Facereenactment_Dataset.pdf)"
+  metric: "D_EER_pct"
+  dataset_protocol_note: >
+    The original BIOSIG 2026 paper evaluates on GPEN1024-upscaled HQReenact images in
+    (a) intra-dataset splits where all 6 reenactment generators appear in training (Tables 2-3 Exp 2),
+    (b) cross-dataset transfer from DF40 / DFF into HQReenact (Tables 2-3 Exp 5/7/10), and
+    (c) zero-shot pre-trained SOTA detectors (Effort ICML 2025 Fig. 4, DeiTFake 2026 Fig. 5).
+    By contrast, our study operates on stricter non-upscaled 256x256 PNGs (not_upscaled/)
+    with connected-component zero source/target FFHQ subject leakage across unseen-generator
+    1->5, Nested LOAO, and Cross-Family splits plus GenD Sec. 4.6 degradation stress tests.
+  intra_dataset_exp2:
+    openclip_rf_100t: 1.63
+    openclip_rf_500t: 1.42
+    openclip_rf_1000t: 1.39
+    openclip_svc: 0.19
+    dinov2_rf_100t: 0.80
+    dinov2_rf_500t: 0.76
+    dinov2_rf_1000t: 0.77
+    dinov2_svc: 0.03
+  cross_dataset_to_hqreenact:
+    df40_to_hqreenact:
+      openclip_rf_1000t: 11.31
+      openclip_svc: 4.60
+      dinov2_rf_1000t: 25.48
+      dinov2_svc: 22.73
+    dff_to_hqreenact:
+      openclip_svc: 14.09
+      dinov2_svc: 45.17
+    df40_dff_to_hqreenact:
+      openclip_svc: 6.53
+      dinov2_svc: 29.73
+  sota_per_generator_eer_pct:
+    effort_icml2025:
+      DaGAN: 4.19
+      HyperReenact: 4.24
+      LIA: 7.07
+      MCNet: 4.15
+      MRFA: 5.22
+      TPSMM: 5.33
+      mean: 5.03
+    deitfake_2026:
+      DaGAN: 38.24
+      HyperReenact: 47.13
+      LIA: 42.47
+      MCNet: 38.80
+      MRFA: 38.36
+      TPSMM: 40.09
+      mean: 40.85

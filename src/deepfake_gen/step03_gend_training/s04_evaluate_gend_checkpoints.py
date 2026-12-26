@@ -99,6 +99,7 @@ from deepfake_gen.step02_ojha_baselines.s01_vision_backbone_loader import (
 )
 from deepfake_gen.step03_gend_training.s02_gend_layernorm_classifier import (
     build_gend_model,
+    infer_logit_scale_init_from_checkpoint,
     load_lightweight_checkpoint,
 )
 from deepfake_gen.step03_gend_training.s03_train_gend_colab_trainer import (
@@ -322,6 +323,7 @@ def evaluate_gend_checkpoint(
     val_eer_pct = float(meta.get("val_D_EER_pct", np.nan))
 
     # Rebuild model & load trainable LN + linear head parameters from <1 MB checkpoint.
+    ckpt_logit_scale_init = infer_logit_scale_init_from_checkpoint(payload)
     model = build_gend_model(
         backbone_name=backbone,
         ablation=ablation,
@@ -329,6 +331,7 @@ def evaluate_gend_checkpoint(
         device=precision["device"],
         pretrained=True,
         seed=seed,
+        logit_scale_init=ckpt_logit_scale_init,
     )
     model.load_trainable_state_dict(_extract_state_dict_from_ckpt(payload))
     if not _is_numpy_dummy_model(model):

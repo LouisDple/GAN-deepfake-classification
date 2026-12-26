@@ -32,6 +32,7 @@ _EXPORTS: dict[str, tuple[str, str]] = {
     "DummyCPUGenDModel": (_S02, "DummyCPUGenDModel"),
     "GenDClassifier": (_S02, "GenDClassifier"),
     "build_gend_model": (_S02, "build_gend_model"),
+    "infer_logit_scale_init_from_checkpoint": (_S02, "infer_logit_scale_init_from_checkpoint"),
     "load_lightweight_checkpoint": (_S02, "load_lightweight_checkpoint"),
     "save_lightweight_checkpoint": (_S02, "save_lightweight_checkpoint"),
     # Step 3.3 — Colab Pro bf16 trainer & LR scheduler

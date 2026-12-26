@@ -18,6 +18,10 @@ model:
   backbone: "clip_vit_l14"
   ablation: "full_gend"
   l2_normalize: true
+  # Optional learnable cosine logit scale (clamped to [1.0, 50.0]). Keep null for
+  # 100% backwards-compatibility with existing checkpoints; set e.g. 10.0 on low-step
+  # single-generator folds (latent_to_warping, one_to_five) for faster CE convergence.
+  logit_scale_init: null
   num_classes: 2
   feature_dim: 1024
 

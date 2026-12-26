@@ -55,17 +55,19 @@ Run ``source .venv/bin/activate`` once in your terminal, then:
 ================================================================================
 CLI OPTIONS
 ================================================================================
-  --backbone NAME       Backbone: clip_vit_l14 | dinov2_vit_l14 | dummy_cpu (default: dummy_cpu)
-  --ablation MODE       Ablation: full_gend | ln_ce_only | linear_probe | fft_neg_control (default: full_gend)
-  --device NAME         Target device: auto | cpu | cuda (default: auto)
-  --batch-size INT      Dummy batch size for forward shape check (default: 2)
-  --seed INT            Deterministic seed (default: 42)
+  --backbone NAME         Backbone: clip_vit_l14 | dinov2_vit_l14 | dummy_cpu (default: dummy_cpu)
+  --ablation MODE         Ablation: full_gend | ln_ce_only | linear_probe | fft_neg_control (default: full_gend)
+  --logit-scale-init FLT  Optional learnable cosine logit scale init (e.g. 10.0; default: None = exact 1.0)
+  --device NAME           Target device: auto | cpu | cuda (default: auto)
+  --batch-size INT        Dummy batch size for forward shape check (default: 2)
+  --seed INT              Deterministic seed (default: 42)
 """
 
 from __future__ import annotations
 
 import argparse
 import contextlib
+import math
 import os
 import pickle
 import tempfile
@@ -113,6 +115,8 @@ _VIT_L14_BACKBONE_PARAMS = 304_324_606
 _VIT_L14_NUM_LAYERNORMS = 48  # 24 transformer blocks x 2 LayerNorms x (weight + bias) -> 98,304
 _CHECKPOINT_FORMAT_VERSION = "gend_lightweight_ckpt_v1"
 _ZIP_MAGIC = b"PK\x03\x04"
+_LOGIT_SCALE_MIN = 1.0
+_LOGIT_SCALE_MAX = 50.0
 
 
 def _validate_ablation(ablation: str) -> str:
@@ -122,6 +126,40 @@ def _validate_ablation(ablation: str) -> str:
             f"Unknown ablation '{ablation}'. Expected one of {ABLATION_MODES}."
         )
     return mode
+
+
+def _validate_logit_scale_init(logit_scale_init: float | None) -> float | None:
+    if logit_scale_init is None:
+        return None
+    val = float(logit_scale_init)
+    if (not math.isfinite(val)) or val <= 0.0:
+        raise ValueError(
+            f"logit_scale_init must be a positive finite float or None, got {logit_scale_init!r}."
+        )
+    return min(_LOGIT_SCALE_MAX, max(_LOGIT_SCALE_MIN, val))
+
+
+def infer_logit_scale_init_from_checkpoint(payload: Mapping[str, Any]) -> float | None:
+    """Infer ``logit_scale_init`` from checkpoint metadata or trainable state dict.
+
+    Guarantees 100% backwards-compatibility: legacy checkpoints without ``log_logit_scale``
+    return ``None`` (exact scale 1.0), while new scaled checkpoints auto-enable the
+    learnable scalar parameter seamlessly before ``load_trainable_state_dict``.
+    """
+    meta = payload.get("metadata", {}) if isinstance(payload, Mapping) else {}
+    if isinstance(meta, Mapping) and meta.get("logit_scale_init") is not None:
+        return _validate_logit_scale_init(float(meta["logit_scale_init"]))
+    state = payload.get("trainable_state_dict", {}) if isinstance(payload, Mapping) else {}
+    if isinstance(state, Mapping) and "log_logit_scale" in state:
+        raw = state["log_logit_scale"]
+        val_arr = np.asarray(
+            raw.detach().cpu().numpy() if (HAS_TORCH and isinstance(raw, torch.Tensor)) else raw,
+            dtype=np.float64,
+        ).ravel()
+        if len(val_arr) > 0:
+            return _validate_logit_scale_init(float(np.exp(val_arr[0])))
+        return 10.0
+    return None
 
 
 # ==============================================================================
@@ -143,6 +181,7 @@ class GenDClassifier(_BaseModule):  # type: ignore[misc]
         num_classes: int = 2,
         ablation: str = "full_gend",
         l2_normalize: bool | None = None,
+        logit_scale_init: float | None = None,
     ) -> None:
         if not HAS_TORCH:
             raise ImportError(
@@ -158,7 +197,14 @@ class GenDClassifier(_BaseModule):  # type: ignore[misc]
         self.l2_normalize = (
             (self.ablation == "full_gend") if l2_normalize is None else bool(l2_normalize)
         )
+        self.logit_scale_init = _validate_logit_scale_init(logit_scale_init)
         self.head = nn.Linear(self.feature_dim, self.num_classes)
+        if self.logit_scale_init is not None:
+            self.log_logit_scale: Any = nn.Parameter(
+                torch.tensor([math.log(self.logit_scale_init)], dtype=torch.float32)
+            )
+        else:
+            self.log_logit_scale = None
         self._configure_trainable_params()
 
     def _configure_trainable_params(self) -> None:
@@ -174,6 +220,19 @@ class GenDClassifier(_BaseModule):  # type: ignore[misc]
 
         for param in self.head.parameters():
             param.requires_grad = True
+        if self.log_logit_scale is not None:
+            self.log_logit_scale.requires_grad = True
+
+    def current_logit_scale(self) -> float:
+        """Return effective scalar cosine logit multiplier (1.0 when unscaled)."""
+        if self.log_logit_scale is None:
+            return 1.0
+        scale_t = torch.clamp(
+            self.log_logit_scale.detach().float().exp(),
+            min=_LOGIT_SCALE_MIN,
+            max=_LOGIT_SCALE_MAX,
+        )
+        return float(scale_t.reshape(-1)[0].item())
 
     def train(self, mode: bool = True) -> "GenDClassifier":
         super().train(mode)
@@ -213,6 +272,13 @@ class GenDClassifier(_BaseModule):  # type: ignore[misc]
             else embeddings.to(self.head.weight.dtype)
         )
         logits = self.head(head_input)
+        if self.log_logit_scale is not None:
+            scale = torch.clamp(
+                self.log_logit_scale.float().exp(),
+                min=_LOGIT_SCALE_MIN,
+                max=_LOGIT_SCALE_MAX,
+            ).to(logits.dtype)
+            logits = logits * scale
         return logits, embeddings
 
     def trainable_parameters(self) -> list[Any]:
@@ -275,6 +341,8 @@ class GenDClassifier(_BaseModule):  # type: ignore[misc]
             "head_params": head_params,
             "ablation": self.ablation,
             "l2_normalize": self.l2_normalize,
+            "logit_scale_init": self.logit_scale_init,
+            "logit_scale": round(self.current_logit_scale(), 6),
         }
 
     def set_gradient_checkpointing(self, enabled: bool) -> None:
@@ -302,6 +370,7 @@ class DummyCPUGenDModel:
         ablation: str = "full_gend",
         seed: int = 42,
         l2_normalize: bool | None = None,
+        logit_scale_init: float | None = None,
     ) -> None:
         self.ablation = _validate_ablation(ablation)
         self.feature_dim = int(feature_dim)
@@ -310,6 +379,7 @@ class DummyCPUGenDModel:
         self.l2_normalize = (
             (self.ablation == "full_gend") if l2_normalize is None else bool(l2_normalize)
         )
+        self.logit_scale_init = _validate_logit_scale_init(logit_scale_init)
         self.ln_eps = np.float32(1e-5)
 
         self.backbone = DummyCPUBackbone(feature_dim=self.feature_dim, seed=self.seed)
@@ -323,7 +393,19 @@ class DummyCPUGenDModel:
             rng.standard_normal((self.num_classes, self.feature_dim)).astype(np.float32) * scale
         )
         self.head_bias = np.zeros((self.num_classes,), dtype=np.float32)
+        self.log_logit_scale: np.ndarray | None = (
+            np.array([math.log(self.logit_scale_init)], dtype=np.float32)
+            if self.logit_scale_init is not None
+            else None
+        )
         self._training = True
+
+    def current_logit_scale(self) -> float:
+        """Return effective scalar cosine logit multiplier (1.0 when unscaled)."""
+        if self.log_logit_scale is None:
+            return 1.0
+        raw_exp = float(np.exp(float(self.log_logit_scale[0])))
+        return float(np.clip(raw_exp, _LOGIT_SCALE_MIN, _LOGIT_SCALE_MAX))
 
     def _forward_with_cache(
         self,
@@ -350,8 +432,55 @@ class DummyCPUGenDModel:
         else:
             embeddings = h.astype(np.float32)
 
-        logits = (embeddings @ self.head_weight.T + self.head_bias[None, :]).astype(np.float32)
+        raw_logits = embeddings @ self.head_weight.T + self.head_bias[None, :]
+        scale = self.current_logit_scale()
+        logits = (raw_logits * scale).astype(np.float32)
         return logits, embeddings, x_hat, norms
+
+    def forward_patch_tokens(
+        self,
+        x: Any,
+        layers: tuple[int, ...] = (6, 12, 18, 24),
+    ) -> dict[int, tuple[np.ndarray, np.ndarray]]:
+        """Return deterministic multi-layer ``(cls_tokens (B, D), patch_tokens (B, 64, D))`` on 8x8 grid.
+
+        Enables fast local CPU Patch-CAM multi-layer diagnostics (``L6 -> L12 -> L18 -> L24``)
+        without downloading PyTorch ViT-L/14 weights. Deeper layers progressively apply
+        the learned LayerNorm affine parameters so Frozen vs. GenD layer evolution is testable.
+        """
+        is_torch = HAS_TORCH and isinstance(x, torch.Tensor)
+        x_np = x.detach().cpu().numpy() if is_torch else np.asarray(x, dtype=np.float32)
+        if x_np.ndim == 3:
+            x_np = x_np[None, ...]
+        b, c, h, w = x_np.shape
+        gh, gw = 8, 8
+        bh, bw = max(1, h // gh), max(1, w // gw)
+        cropped = x_np[:, :, : bh * gh, : bw * gw]
+        patch_rgb = cropped.reshape(b, c, gh, bh, gw, bw).mean(axis=(3, 5))
+        patch_rgb = patch_rgb.transpose(0, 2, 3, 1).reshape(b, gh * gw, c).astype(np.float32)
+
+        proj_block = self.backbone._proj.reshape(c, gh * gw, self.feature_dim)
+        base_patches = np.einsum("bnc,cnd->bnd", patch_rgb, proj_block, optimize=True).astype(
+            np.float32
+        )
+        _, final_cls, _, _ = self._forward_with_cache(x_np)
+
+        max_layer = max(24, max(int(l) for l in layers)) if layers else 24
+        out: dict[int, tuple[np.ndarray, np.ndarray]] = {}
+        for layer_idx in layers:
+            depth_frac = float(np.clip(float(layer_idx) / float(max_layer), 0.1, 1.0))
+            mean = np.mean(base_patches, axis=-1, keepdims=True, dtype=np.float64)
+            var = np.mean((base_patches.astype(np.float64) - mean) ** 2, axis=-1, keepdims=True)
+            p_hat = (
+                (base_patches.astype(np.float64) - mean) / np.sqrt(var + float(self.ln_eps))
+            ).astype(np.float32)
+            eff_w = (1.0 - depth_frac) * np.ones_like(self.ln_weight) + depth_frac * self.ln_weight
+            eff_b = depth_frac * self.ln_bias
+            p_layer = p_hat * eff_w[None, None, :] + eff_b[None, None, :]
+            p_mean = np.mean(p_layer, axis=1)
+            cls_layer = ((1.0 - depth_frac) * p_mean + depth_frac * final_cls).astype(np.float32)
+            out[int(layer_idx)] = (cls_layer, p_layer.astype(np.float32))
+        return out
 
     def forward(self, x: Any) -> tuple[np.ndarray, np.ndarray]:
         """Return ``(logits (B, num_classes), embeddings (B, feature_dim))`` in float32."""
@@ -396,9 +525,14 @@ class DummyCPUGenDModel:
         d_logits /= float(batch_size)
 
         z_f64 = z.astype(np.float64)
-        d_head_weight = d_logits.T @ z_f64
-        d_head_bias = np.sum(d_logits, axis=0)
-        d_z = d_logits @ self.head_weight.astype(np.float64)
+        logit_scale = self.current_logit_scale()
+        d_raw_logits = d_logits * logit_scale
+        d_head_weight = d_raw_logits.T @ z_f64
+        d_head_bias = np.sum(d_raw_logits, axis=0)
+        d_z = d_raw_logits @ self.head_weight.astype(np.float64)
+        d_log_scale = (
+            float(np.sum(d_logits * logits_f64)) if self.log_logit_scale is not None else 0.0
+        )
 
         # 2. Hyperspherical alignment & uniformity gradients w.r.t. embeddings z.
         if batch_size >= 2 and (alpha_align != 0.0 or beta_uniform != 0.0):
@@ -449,13 +583,24 @@ class DummyCPUGenDModel:
             self.ln_bias = (self.ln_bias - step * d_ln_bias.astype(np.float32)).astype(
                 np.float32
             )
+        if self.log_logit_scale is not None:
+            new_log = float(self.log_logit_scale[0]) - float(step) * d_log_scale
+            self.log_logit_scale = np.array(
+                [np.clip(new_log, math.log(_LOGIT_SCALE_MIN), math.log(_LOGIT_SCALE_MAX))],
+                dtype=np.float32,
+            )
 
         return breakdown
 
     def _trainable_key_names(self) -> tuple[str, ...]:
-        if self.ablation == "linear_probe":
-            return ("head_weight", "head_bias")
-        return ("ln_weight", "ln_bias", "head_weight", "head_bias")
+        base = (
+            ("head_weight", "head_bias")
+            if self.ablation == "linear_probe"
+            else ("ln_weight", "ln_bias", "head_weight", "head_bias")
+        )
+        if self.log_logit_scale is not None:
+            return (*base, "log_logit_scale")
+        return base
 
     def get_trainable_state_dict(self) -> dict[str, np.ndarray]:
         """Return copies of trainable NumPy parameter arrays."""
@@ -492,16 +637,17 @@ class DummyCPUGenDModel:
 
     def parameter_summary(self) -> dict[str, Any]:
         """Report realistic ViT-L/14 parameter counts matching the GenD ~0.03% budget."""
+        extra_scale_params = 1 if self.log_logit_scale is not None else 0
         head_params = int(self.head_weight.size + self.head_bias.size)
-        total_params = int(_VIT_L14_BACKBONE_PARAMS + head_params)
+        total_params = int(_VIT_L14_BACKBONE_PARAMS + head_params + extra_scale_params)
         full_ln_params = int(_VIT_L14_NUM_LAYERNORMS * 2 * self.feature_dim)
 
         if self.ablation in ("full_gend", "ln_ce_only"):
             layernorm_params = full_ln_params
-            trainable_params = layernorm_params + head_params
+            trainable_params = layernorm_params + head_params + extra_scale_params
         elif self.ablation == "linear_probe":
             layernorm_params = 0
-            trainable_params = head_params
+            trainable_params = head_params + extra_scale_params
         else:  # fft_neg_control
             layernorm_params = full_ln_params
             trainable_params = total_params
@@ -515,6 +661,8 @@ class DummyCPUGenDModel:
             "head_params": head_params,
             "ablation": self.ablation,
             "l2_normalize": self.l2_normalize,
+            "logit_scale_init": self.logit_scale_init,
+            "logit_scale": round(self.current_logit_scale(), 6),
         }
 
     def set_gradient_checkpointing(self, enabled: bool) -> None:
@@ -546,6 +694,7 @@ def build_gend_model(
     seed: int = 42,
     l2_normalize: bool | None = None,
     gradient_checkpointing: bool = False,
+    logit_scale_init: float | None = None,
 ) -> Any:
     """Build either ``DummyCPUGenDModel`` (``dummy_cpu``) or PyTorch ``GenDClassifier``."""
     spec = get_backbone_spec(backbone_name)
@@ -558,6 +707,7 @@ def build_gend_model(
             ablation=mode,
             seed=seed,
             l2_normalize=l2_normalize,
+            logit_scale_init=logit_scale_init,
         )
 
     if not HAS_TORCH:
@@ -581,6 +731,7 @@ def build_gend_model(
         num_classes=num_classes,
         ablation=mode,
         l2_normalize=l2_normalize,
+        logit_scale_init=logit_scale_init,
     )
     model.to(resolved_device)
     return model
@@ -689,6 +840,12 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         help="GenD ablation mode (default: full_gend).",
     )
     parser.add_argument(
+        "--logit-scale-init",
+        type=float,
+        default=None,
+        help="Optional learnable cosine logit scale init (e.g. 10.0; default: None = exact 1.0).",
+    )
+    parser.add_argument(
         "--device",
         choices=["auto", "cpu", "cuda"],
         default="auto",
@@ -721,6 +878,7 @@ def main(argv: list[str] | None = None) -> None:
         device=args.device,
         pretrained=True,
         seed=args.seed,
+        logit_scale_init=args.logit_scale_init,
     )
     summary = model.parameter_summary()
 

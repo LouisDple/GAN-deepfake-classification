@@ -62,6 +62,7 @@ CLI OPTIONS
   --degradations DEG [...]   Sec. 4.6 evaluation degradations (default from YAML)
   --epochs INT               Override training epochs (default from YAML: 20)
   --batch-size INT           Override effective batch size (default from YAML: 128)
+  --logit-scale-init FLOAT   Optional learnable cosine logit scale (e.g. 10.0; default: None = exact 1.0)
   --face-crop                Apply aligned 1.3x face crop -> 224x224 during train & eval
   --paired                   Enable Step 1 PairedBatchSampler (Phase 4 FFHQ paired training)
   --device NAME              auto (default) | cpu | cuda
@@ -206,6 +207,8 @@ def build_step03_commands(
         "--device",
         str(args.device),
     ]
+    if getattr(args, "logit_scale_init", None) is not None:
+        cmd_s02.extend(["--logit-scale-init", str(args.logit_scale_init)])
     steps.append((f"Step 3.2 — GenD LayerNorm Classifier Check ({s02_backbone}, {args.ablation})", cmd_s02))
 
     # Step 3.3: Train one fold at a time (skipped when --skip-train is set)
@@ -243,6 +246,8 @@ def build_step03_commands(
                 cmd_s03.extend(["--epochs", str(args.epochs)])
             if args.batch_size is not None:
                 cmd_s03.extend(["--batch-size", str(args.batch_size)])
+            if getattr(args, "logit_scale_init", None) is not None:
+                cmd_s03.extend(["--logit-scale-init", str(args.logit_scale_init)])
             if args.face_crop:
                 cmd_s03.append("--face-crop")
             if args.paired:
@@ -418,6 +423,12 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     )
     parser.add_argument("--epochs", type=int, default=None, help="Override total training epochs.")
     parser.add_argument("--batch-size", type=int, default=None, help="Override effective batch size.")
+    parser.add_argument(
+        "--logit-scale-init",
+        type=float,
+        default=None,
+        help="Optional learnable cosine logit scale init (e.g. 10.0; default: None = exact 1.0).",
+    )
     parser.add_argument(
         "--face-crop",
         action="store_true",

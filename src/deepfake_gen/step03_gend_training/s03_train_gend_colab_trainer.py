@@ -71,9 +71,10 @@ CLI OPTIONS
   --batch-size INT       Override effective batch size (default: 128)
   --lr-min FLOAT         Minimum cyclic LR (default: 1e-5)
   --lr-max FLOAT         Peak cyclic LR (default: 3e-4)
-  --alpha-align FLOAT    Weight for L_align (default: 0.1; forced 0.0 for ln_ce_only/linear_probe)
-  --beta-uniform FLOAT   Weight for L_uniform (default: 0.5; forced 0.0 for ln_ce_only/linear_probe)
-  --face-crop            Apply aligned 1.3x face crop -> 224x224 before augmentations/eval
+  --alpha-align FLOAT      Weight for L_align (default: 0.1; forced 0.0 for ln_ce_only/linear_probe)
+  --beta-uniform FLOAT     Weight for L_uniform (default: 0.5; forced 0.0 for ln_ce_only/linear_probe)
+  --logit-scale-init FLT   Optional learnable cosine logit scale (e.g. 10.0; default: None = exact 1.0)
+  --face-crop              Apply aligned 1.3x face crop -> 224x224 before augmentations/eval
   --paired               Use Step 1 PairedBatchSampler (GenD Sec. 4.4 paired training)
   --device NAME          auto | cpu | cuda (default: auto)
   --dtype NAME           auto | bfloat16 | float16 | float32 (default: auto)
@@ -613,6 +614,7 @@ def train_gend_fold(
     alpha_align: float | None = None,
     beta_uniform: float | None = None,
     uniform_t: float | None = None,
+    logit_scale_init: float | None = None,
     face_crop: bool | None = None,
     crop_margin: float | None = None,
     paired: bool = False,
@@ -741,6 +743,10 @@ def train_gend_fold(
 
     # Build GenD model (DummyCPUGenDModel for dummy_cpu; PyTorch GenDClassifier for ViT-L/14).
     num_classes = int(model_cfg.get("num_classes", 2))
+    raw_logit_scale = (
+        logit_scale_init if logit_scale_init is not None else model_cfg.get("logit_scale_init", None)
+    )
+    eff_logit_scale_init = float(raw_logit_scale) if raw_logit_scale is not None else None
     model = build_gend_model(
         backbone_name=backbone,
         ablation=ablation,
@@ -748,6 +754,7 @@ def train_gend_fold(
         device=precision["device"],
         pretrained=True,
         seed=effective_seed,
+        logit_scale_init=eff_logit_scale_init,
     )
     is_dummy = _is_numpy_dummy_model(model)
     if (not is_dummy) and precision["gradient_checkpointing"]:
@@ -1057,6 +1064,8 @@ def train_gend_fold(
             "crop_margin": float(effective_crop_margin),
             "image_size": int(image_size),
             "l2_normalize": bool(getattr(model, "l2_normalize", ablation != "ln_ce_only")),
+            "logit_scale_init": getattr(model, "logit_scale_init", eff_logit_scale_init),
+            "logit_scale": float(model.current_logit_scale()) if hasattr(model, "current_logit_scale") else 1.0,
             "alpha_align": float(eff_alpha),
             "beta_uniform": float(eff_beta),
             "uniform_t": float(eff_uniform_t),
@@ -1162,6 +1171,8 @@ def train_gend_fold(
         "face_crop": bool(effective_face_crop),
         "crop_margin": float(effective_crop_margin),
         "image_size": int(image_size),
+        "logit_scale_init": getattr(model, "logit_scale_init", eff_logit_scale_init),
+        "logit_scale": float(model.current_logit_scale()) if hasattr(model, "current_logit_scale") else 1.0,
         "paired": bool(paired),
         "dry_run": bool(dry_run),
         "seed": int(effective_seed),
@@ -1236,6 +1247,12 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--alpha-align", type=float, default=None, help="Weight for L_align (default: 0.1).")
     parser.add_argument("--beta-uniform", type=float, default=None, help="Weight for L_uniform (default: 0.5).")
     parser.add_argument(
+        "--logit-scale-init",
+        type=float,
+        default=None,
+        help="Optional learnable cosine logit scale init (e.g. 10.0; default: None = exact 1.0).",
+    )
+    parser.add_argument(
         "--face-crop",
         action="store_true",
         help="Apply aligned 1.3x face crop -> 224x224 before augmentations/eval.",
@@ -1307,6 +1324,7 @@ def main(argv: list[str] | None = None) -> None:
         lr_max=args.lr_max,
         alpha_align=args.alpha_align,
         beta_uniform=args.beta_uniform,
+        logit_scale_init=args.logit_scale_init,
         face_crop=effective_face_crop,
         paired=args.paired,
         device=args.device,
