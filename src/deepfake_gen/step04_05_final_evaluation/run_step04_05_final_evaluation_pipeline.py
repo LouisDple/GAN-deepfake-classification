@@ -32,7 +32,7 @@ LOCAL CPU vs. GOOGLE COLAB PRO GPU WARNINGS
      locally in ~1 second from your already-synced Step 2 & Step 3 Drive CSVs:
        python3 run_step04_05.py --skip-gpu-eval
 - **GOOGLE COLAB PRO (L4 / A100 GPU):**
-  Open ``colab/04_step04_05_ensemble_patchcam_and_scoreboard.ipynb`` to run
+  Open ``colab/04_step04_05_ensemble_patchcam_and_scoreboard_v2.ipynb`` to run
   Steps 4.1 (Ensemble) + 4.2 (Multi-Layer Face Patch-CAM) + 4.3 (FFHQ Helper) +
   5.4 (Master Scoreboard & 4 High-DPI Figures) on your existing ``data.tar.gz``
   unpacked to local ``/content/data/`` SSD (~2–4 minutes total on L4!).
@@ -345,7 +345,7 @@ def _print_environment_and_warnings(args: argparse.Namespace) -> None:
             "  (vs. very slow or unavailable on CPU-only Ubuntu without PyTorch).\n"
             "  Recommended workflows:\n"
             "    - Rebuild scoreboard locally right now : python3 run_step04_05.py --skip-gpu-eval\n"
-            "    - Run full GPU Ensemble + Patch-CAM    : colab/04_step04_05_ensemble_patchcam_and_scoreboard.ipynb"
+            "    - Run full GPU Ensemble + Patch-CAM    : colab/04_step04_05_ensemble_patchcam_and_scoreboard_v2.ipynb"
         )
     elif args.skip_gpu_eval:
         print(
@@ -360,7 +360,7 @@ def _print_colab_handoff_banner(outputs: dict[str, Path]) -> None:
     print("[COLAB PRO HANDOFF — STEPS 4 & 5 FINAL EVALUATION & DEFENSE FIGURES]")
     print("=" * 80)
     print(
-        "1. Open colab/04_step04_05_ensemble_patchcam_and_scoreboard.ipynb on Colab Pro (L4 / A100).\n"
+        "1. Open colab/04_step04_05_ensemble_patchcam_and_scoreboard_v2.ipynb on Colab Pro (L4 / A100).\n"
         "2. Cell 3 reuses your existing DRIVE_PROJECT_DIR/data.tar.gz -> /content/data/ SSD.\n"
         "3. Cell 4 runs Ensembling (CLIP+DINOv2), Multi-Layer Face Patch-CAM (L6->L12->L18->L24),\n"
         "   and Final Scoreboard vs. Original HQReenact Paper (BIOSIG 2026) straight to synced Drive:\n"

@@ -53,7 +53,7 @@ WHERE TO RUN (LOCAL CPU vs. GOOGLE COLAB PRO)
 ================================================================================
 - **LOCAL LINUX CPU:** Runs in ~1 second directly on synced CSVs (zero PyTorch required).
 - **GOOGLE COLAB PRO:** Automatically executed as Step 5.4 at the end of
-  ``colab/04_step04_05_ensemble_patchcam_and_scoreboard.ipynb``.
+  ``colab/04_step04_05_ensemble_patchcam_and_scoreboard_v2.ipynb``.
 
 ================================================================================
 HOW TO EXECUTE IN YOUR UBUNTU TERMINAL (SIMPLE COMMANDS)
@@ -1481,7 +1481,7 @@ def render_final_scoreboard_markdown(
     if patch_cam_evo_df.empty:
         lines.append(
             "_Patch-CAM diagnostics not yet executed. Run `s02_patch_cam_border_diagnostics.py` "
-            "(or Colab Cell 4 in `colab/04_step04_05_ensemble_patchcam_and_scoreboard.ipynb`) to populate "
+            "(or Colab Cell 4 in `colab/04_step04_05_ensemble_patchcam_and_scoreboard_v2.ipynb`) to populate "
             "face-overlay heatmaps and `L6 -> L12 -> L18 -> L24` `CAM_bord_%` evolution._"
         )
     else:

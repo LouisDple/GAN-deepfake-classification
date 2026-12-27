@@ -26,7 +26,7 @@ Because your Ubuntu project folder (`/home/depelley-louis/Documents/MonDrive/sy2
 | **Step 1** | [01_step01_data_preparation_and_verify.ipynb](01_step01_data_preparation_and_verify.ipynb) *(Optional High-Speed SSD Mode)* | Copies `.tar` shards to `/content/datasets/` for faster multi-epoch GPU training once you're ready for Step 3+. | Yes |
 | **Step 2** | [02_step02_ojha_baselines_no_tar.ipynb](02_step02_ojha_baselines_no_tar.ipynb) *(Ojha Frozen ViT-L/14 Baselines)* | Extracts resumable `float16` `.npy` caches (~24 MB each) for `CLIP ViT-L/14` & `DINOv2 ViT-L/14` across all degradations and evaluates Cosine k-NN + Linear Probe on all 3 cross-generator protocols. | **No** |
 | **Step 3** | [03_step03_gend_training.ipynb](03_step03_gend_training.ipynb) *(GenD Core — LN-Tuning + L2 UA)* | Unpacks your pre-built `DRIVE_PROJECT_DIR/data.tar.gz` (~7.2 GB) once to local `/content/data/` SSD (~20s) for fast 20-epoch `bfloat16` training, saving `<1 MB` resumable checkpoints (`last.pt`, `best_crossgen.pt`) + Table 6 ablation scoreboard vs. Step 2 directly to Drive. | Uses `data.tar.gz` |
-| **Steps 4–5** | [04_step04_05_ensemble_patchcam_and_scoreboard.ipynb](04_step04_05_ensemble_patchcam_and_scoreboard.ipynb) *(Final Ensembling, L6→L24 Face Heatmaps & BIOSIG 2026 Scoreboard)* | Combines Step 3 `GenD-CLIP + GenD-DINOv2` via zero-cost probability ensembling, generates strategic multi-layer (`L6 → L12 → L18 → L24`) face-overlay Patch-CAM heatmaps + `CAM_bord_%` curves, and builds the final master scoreboard & 4 figures benchmarked verbatim against the original HQReenact paper (BIOSIG 2026). | Uses `data.tar.gz` |
+| **Steps 4–5** | [04_step04_05_ensemble_patchcam_and_scoreboard_v2.ipynb](04_step04_05_ensemble_patchcam_and_scoreboard_v2.ipynb) *(Final Ensembling, L6→L24 Face Heatmaps & BIOSIG 2026 Scoreboard)* | Combines Step 3 `GenD-CLIP + GenD-DINOv2` via zero-cost probability ensembling, generates strategic multi-layer (`L6 → L12 → L18 → L24`) face-overlay Patch-CAM heatmaps + `CAM_bord_%` curves, and builds the final master scoreboard & 4 figures benchmarked verbatim against the original HQReenact paper (BIOSIG 2026). | Uses `data.tar.gz` |
 
 ---
 
@@ -116,7 +116,7 @@ python3 run_step04_05.py --skip-gpu-eval
 ```
 
 ### B. Full GPU Ensembling, L6→L24 Face Heatmaps & High-DPI Figures on Google Colab Pro
-1. Open [04_step04_05_ensemble_patchcam_and_scoreboard.ipynb](04_step04_05_ensemble_patchcam_and_scoreboard.ipynb) in Google Colab and select **L4 GPU** (or **A100 GPU**).
+1. Open [04_step04_05_ensemble_patchcam_and_scoreboard_v2.ipynb](04_step04_05_ensemble_patchcam_and_scoreboard_v2.ipynb) in Google Colab and select **L4 GPU** (or **A100 GPU**).
 2. Run **Cells 1 → 5** in order:
    - **Cell 1:** Mounts Drive, auto-detects `githubrepo`, configures `PROTOCOL`, `DEGRADATION_PRESET` (`"full"` = all 14 GenD Fig. 5 conditions), `PATCH_CAM_LAYERS = "6,12,18,24"`, and optional `RETRAIN_LATENT_TO_WARPING_LOGIT_SCALE = False`.
    - **Cell 2:** Clones/pulls `main` onto `/content/`, installs `.[dev]`, `open-clip-torch`, `timm`, and `matplotlib`, and runs `tests/test_smoke.py`.

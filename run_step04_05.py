@@ -9,7 +9,7 @@ HOW TO RUN IN YOUR UBUNTU TERMINAL (from the repository root):
   2) Rebuild the final scoreboard & HQReenact BIOSIG 2026 benchmark locally (~1s, uses synced Drive CSVs):
        python3 run_step04_05.py --skip-gpu-eval
 
-  3) Full GPU execution on Google Colab Pro (recommended: open colab/04_step04_05_ensemble_patchcam_and_scoreboard.ipynb):
+  3) Full GPU execution on Google Colab Pro (recommended: open colab/04_step04_05_ensemble_patchcam_and_scoreboard_v2.ipynb):
        python3 run_step04_05.py --manifest /content/manifest_colab.csv --root-dir /content --protocol cross_family
 
   4) See all available options:

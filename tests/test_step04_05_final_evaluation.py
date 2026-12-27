@@ -730,7 +730,7 @@ def test_step04_05_cli_warning_hygiene_and_root_launcher() -> None:
 
 
 def test_colab_step04_05_notebook_golden_rules() -> None:
-    nb_path = REPO_ROOT / "colab" / "04_step04_05_ensemble_patchcam_and_scoreboard.ipynb"
+    nb_path = REPO_ROOT / "colab" / "04_step04_05_ensemble_patchcam_and_scoreboard_v2.ipynb"
     assert nb_path.is_file()
     nb = json.loads(nb_path.read_text(encoding="utf-8"))
     cells = nb.get("cells", [])
