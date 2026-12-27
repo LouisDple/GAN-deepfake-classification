@@ -617,6 +617,7 @@ def train_gend_fold(
     logit_scale_init: float | None = None,
     face_crop: bool | None = None,
     crop_margin: float | None = None,
+    use_augmentations: bool = True,
     paired: bool = False,
     real_policy: Literal["matched_attack", "all_split"] | None = None,
     device: str = "auto",
@@ -761,13 +762,22 @@ def train_gend_fold(
         model.set_gradient_checkpointing(True)
     param_summary = model.parameter_summary()
 
-    # Build datasets with backbone normalization and optional aligned face cropping.
-    train_tfm = build_gend_train_transform(
-        image_size=image_size,
-        face_crop=effective_face_crop,
-        crop_margin=effective_crop_margin,
-        aug_cfg=train_cfg.get("augmentations"),
-        seed=effective_seed,
+    # Build datasets with backbone normalization and optional aligned face cropping / augmentations.
+    train_tfm = (
+        build_gend_train_transform(
+            image_size=image_size,
+            face_crop=effective_face_crop,
+            crop_margin=effective_crop_margin,
+            aug_cfg=train_cfg.get("augmentations"),
+            seed=effective_seed,
+        )
+        if use_augmentations
+        else build_gend_eval_transform(
+            image_size=image_size,
+            face_crop=effective_face_crop,
+            crop_margin=effective_crop_margin,
+            degradation="clean",
+        )
     )
     val_tfm = build_gend_eval_transform(
         image_size=image_size,

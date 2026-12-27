@@ -574,17 +574,18 @@ def _build_frozen_counterpart_with_same_head(
     device: str,
     seed: int,
 ) -> Any:
-    """Construct exact Frozen Backbone (Before LN-Tuning) sharing the tuned linear head."""
+    """Construct exact Frozen Backbone (Before PEFT) sharing the tuned linear head."""
+    eff_abl = "full_gend" if ablation == "lora_qv" else ablation
     frozen_model = build_gend_model(
         backbone_name=backbone,
-        ablation=ablation,
+        ablation=eff_abl,
         num_classes=2,
         device=device,
         pretrained=True,
         seed=seed,
         logit_scale_init=logit_scale_init,
     )
-    if _is_numpy_dummy_model(tuned_model):
+    if _is_numpy_dummy_model(tuned_model) or hasattr(tuned_model, "head_weight"):
         frozen_model.head_weight = np.array(tuned_model.head_weight, dtype=np.float32, copy=True)
         frozen_model.head_bias = np.array(tuned_model.head_bias, dtype=np.float32, copy=True)
         if tuned_model.log_logit_scale is not None and frozen_model.log_logit_scale is not None:
@@ -618,7 +619,7 @@ def _run_model_multilayer_diagnostics(
     precision: dict[str, Any],
 ) -> dict[str, Any]:
     """Run multi-layer Patch-CAM over ``sample_df`` and return per-layer maps & metrics."""
-    is_dummy = _is_numpy_dummy_model(model)
+    is_dummy = _is_numpy_dummy_model(model) or hasattr(model, "head_weight")
     eval_tfm = build_gend_eval_transform(
         image_size=image_size,
         face_crop=face_crop,
@@ -1143,17 +1144,32 @@ def compare_frozen_vs_gend_layer_evolution(
         unif_legacy_pct = uniform_border_baseline_pct(image_size=image_size, center_frac=center_frac)
         unif_face_pct = uniform_border_baseline_pct(image_size=image_size, center_frac=eff_face_frac)
 
-        tuned_model = build_gend_model(
-            backbone_name=backbone,
-            ablation=ablation,
-            num_classes=2,
-            device=precision["device"],
-            pretrained=True,
-            seed=seed,
-            logit_scale_init=logit_scale_init,
-        )
+        if ablation == "lora_qv":
+            from deepfake_gen.step06_ablations_and_external_eval.s02_controlled_ablations_lora_and_calibration import (
+                build_lora_gend_model,
+            )
+
+            tuned_model = build_lora_gend_model(
+                backbone_name=backbone,
+                rank=int(meta.get("lora_rank", 4)),
+                alpha=float(meta.get("lora_alpha", 8.0)),
+                logit_scale_init=logit_scale_init,
+                device=precision["device"],
+                pretrained=True,
+                seed=seed,
+            )
+        else:
+            tuned_model = build_gend_model(
+                backbone_name=backbone,
+                ablation=ablation,
+                num_classes=2,
+                device=precision["device"],
+                pretrained=True,
+                seed=seed,
+                logit_scale_init=logit_scale_init,
+            )
         tuned_model.load_trainable_state_dict(_extract_state_dict_from_ckpt(payload))
-        if not _is_numpy_dummy_model(tuned_model):
+        if not (_is_numpy_dummy_model(tuned_model) or hasattr(tuned_model, "head_weight")):
             tuned_model.eval()
 
         frozen_model = _build_frozen_counterpart_with_same_head(

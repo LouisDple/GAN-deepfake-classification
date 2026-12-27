@@ -357,8 +357,9 @@ def load_all_project_results(
     ensemble_dir: str | Path | None = None,
     patch_cam_dir: str | Path | None = None,
     paired_ffhq_dir: str | Path | None = None,
+    step06_dir: str | Path | None = None,
 ) -> dict[str, Any]:
-    """Discover and load all available CSV/JSON artifacts from Steps 2, 3, and 4."""
+    """Discover and load all available CSV/JSON artifacts from Steps 2, 3, 4, and optional Step 6."""
     s2_cross = _dedup_latest(
         _read_concat_csvs(step02_results_dir, "ojha_cross_family_results.csv"),
         ["backbone", "protocol", "fold_name", "classifier"],
@@ -418,6 +419,8 @@ def load_all_project_results(
     cam_evo = _read_concat_csvs(patch_cam_dir, "patch_cam_layer_evolution.csv")
     cam_sum = _read_concat_csvs(patch_cam_dir, "patch_cam_summary.csv")
     paired_comp = _read_concat_csvs(paired_ffhq_dir, "paired_vs_unpaired_comparison.csv")
+    s6_ext = _read_concat_csvs(step06_dir, "external_eval_summary.csv")
+    s6_bio_indom = _read_concat_csvs(step06_dir, "biosig_classifiers_in_domain_results.csv")
 
     paired_status: dict[str, Any] = {}
     if paired_ffhq_dir is not None:
@@ -444,6 +447,8 @@ def load_all_project_results(
         "patch_cam_summary": cam_sum,
         "paired_comparison": paired_comp,
         "paired_status": paired_status,
+        "step06_external": s6_ext,
+        "step06_biosig_in_domain": s6_bio_indom,
     }
 
 
@@ -762,6 +767,23 @@ def build_hqreenact_paper_comparison_df(
                     _safe_mean(knn, "Err_pct"),
                 )
 
+    # Optional Step 6 BIOSIG-exact RBF-SVC & RF-1000T in-domain rows
+    s6_bio_in = data.get("step06_biosig_in_domain", pd.DataFrame())
+    if not s6_bio_in.empty and {"setup", "backbone"}.issubset(s6_bio_in.columns):
+        for (setup, bb), grp in s6_bio_in.groupby(["setup", "backbone"], sort=True):
+            _add_overall(
+                1,
+                "Ours (Step 6 BIOSIG Exact)",
+                f"{setup} (train==test, 6 gens)",
+                str(bb),
+                "Intra-dataset seen-gen (exact BIOSIG clf)",
+                "not_upscaled 256x256 (0-leak)",
+                _safe_mean(grp, "D_EER_pct"),
+                _safe_mean(grp, "AUROC"),
+                _safe_mean(grp, "FNR_pct"),
+                _safe_mean(grp, "Err_pct"),
+            )
+
     # ------------------------------------------------------------------
     # TIER 2: Unseen Generator Intra-HQReenact (Clean 256x256, 0-Leakage)
     # ------------------------------------------------------------------
@@ -959,6 +981,24 @@ def build_hqreenact_paper_comparison_df(
     if exp12:
         _add_overall(5, "BIOSIG 2026 Paper (Tab. 2 Exp 12)", "DFF+HQ -> DF40 OpenCLIP + SVC", "OpenCLIP", "Cross-dataset joint -> DF40", "GPEN1024+DFF -> DF40", exp12.get("openclip_svc", 28.37))
         _add_overall(5, "BIOSIG 2026 Paper (Tab. 3 Exp 12)", "DFF+HQ -> DF40 DINOv2 + SVC", "DINOv2", "Cross-dataset joint -> DF40", "GPEN1024+DFF -> DF40", exp12.get("dinov2_svc", 30.49))
+
+    # Optional Step 6 Empirical External Cross-Dataset (Tier 5: HQReenact -> External DF40)
+    s6_ext = data.get("step06_external", pd.DataFrame())
+    if not s6_ext.empty and {"method", "backbone", "D_EER_pct_mean"}.issubset(s6_ext.columns):
+        for r in s6_ext.itertuples(index=False):
+            ds_name = str(getattr(r, "dataset", "external"))
+            _add_overall(
+                5,
+                f"Ours (Step 6 External: {r.stage})",
+                f"HQ -> {ds_name}: {r.method}",
+                str(r.backbone),
+                f"Zero-shot HQReenact -> {ds_name} (n={int(getattr(r, 'n_external', 0))})",
+                "not_upscaled 256 -> external 256",
+                float(r.D_EER_pct_mean),
+                float(getattr(r, "AUROC_mean", float("nan"))),
+                float(getattr(r, "FNR_frozen_thr_pct_mean", float("nan"))),
+                float(getattr(r, "Err_frozen_thr_pct_mean", float("nan"))),
+            )
 
     # ------------------------------------------------------------------
     # PER-GENERATOR 6-ATTACK D-EER (%) COMPARISON
@@ -1371,10 +1411,10 @@ def render_final_scoreboard_markdown(
                     f"| {r.source} | **{r.method}** | `{r.backbone}` | {r.eval_regime} | {r.resolution_protocol} | "
                     f"**{_fmt(r.D_EER_pct, 2)}** | {_fmt(r.Err_pct, 2)} | {_fmt(r.AUROC, 4)} |"
                 )
-            if t_rank == 5:
+            if t_rank == 5 and not any("Ours" in str(src) for src in sub_t["source"].tolist()):
                 lines.append(
                     "| Ours (Steps 2–4) | _External DF40 / DFF transfer_ | `CLIP / DINOv2` | Cross-dataset HQ -> DF40 / DFF | "
-                    "Not evaluated locally (DF40/DFF datasets absent) | `-` | `-` | `-` |"
+                    "Not evaluated locally yet — run Step 6 (`run_step06.py`) | `-` | `-` | `-` |"
                 )
             lines.append("")
 
@@ -2218,6 +2258,7 @@ def build_final_scoreboard(
     ensemble_dir: str | Path | None = None,
     patch_cam_dir: str | Path | None = None,
     paired_ffhq_dir: str | Path | None = None,
+    step06_dir: str | Path | None = None,
     save_plots: bool = True,
 ) -> dict[str, Any]:
     """Build all final CSV tables, Markdown report, and optional PNG charts."""
@@ -2238,6 +2279,7 @@ def build_final_scoreboard(
     ens_d = ensemble_dir or (base_45 / "ensemble")
     cam_d = patch_cam_dir or (base_45 / "patch_cam")
     ffhq_d = paired_ffhq_dir or (base_45 / "paired_ffhq")
+    s6_d = step06_dir or (Path(paths_cfg.get("runs_root", "runs")) / "step06_ablations_and_external_eval")
 
     data = load_all_project_results(
         step02_results_dir=s2_dir,
@@ -2245,6 +2287,7 @@ def build_final_scoreboard(
         ensemble_dir=ens_d,
         patch_cam_dir=cam_d,
         paired_ffhq_dir=ffhq_d,
+        step06_dir=s6_d,
     )
 
     master_df = build_master_scoreboard_df(data, paper_ref=paper_ref)
@@ -2319,6 +2362,7 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--ensemble-dir", default=None, help="Step 4.1 ensemble output folder.")
     parser.add_argument("--patch-cam-dir", default=None, help="Step 4.2 Patch-CAM output folder.")
     parser.add_argument("--paired-ffhq-dir", default=None, help="Step 4.3 optional FFHQ paired folder.")
+    parser.add_argument("--step06-dir", default=None, help="Optional Step 6 runs directory (BIOSIG & Tier 5 external).")
     parser.add_argument("--output-dir", default=None, help="Scoreboard destination directory.")
     parser.add_argument("--no-plots", action="store_true", help="Skip optional matplotlib PNG figures.")
     return parser.parse_args(argv)
@@ -2343,6 +2387,7 @@ def main(argv: list[str] | None = None) -> None:
         ensemble_dir=args.ensemble_dir,
         patch_cam_dir=args.patch_cam_dir,
         paired_ffhq_dir=args.paired_ffhq_dir,
+        step06_dir=args.step06_dir,
         save_plots=(not args.no_plots),
     )
     arts = res["artifacts"]

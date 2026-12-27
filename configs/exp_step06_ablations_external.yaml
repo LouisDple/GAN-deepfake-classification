@@ -1,0 +1,171 @@
+# Step 6 — Controlled Ablation Ladder, Alternative PEFT (LoRA Q/V), BIOSIG-Exact
+# Classifiers, Post-Hoc Calibration & Lightweight External Cross-Dataset Benchmark (Tier 5).
+# Supports ${ENV_VAR:default} expansion via deepfake_gen.utils.io.load_yaml_config.
+
+experiment:
+  name: "step06_controlled_ablations_and_external_eval"
+  step: "step06_ablations_and_external_eval"
+  description: >
+    Scientifically isolates each contribution (foundation ViT, preprocessing/augmentations,
+    LayerNorm PEFT, hyperspherical L2+UA loss, LoRA Q/V attention PEFT, full fine-tuning
+    negative control, and post-hoc threshold calibration) on the exact same zero-leakage
+    HQReenact cross_family split, replicates BIOSIG 2026 RBF-SVC & RF-1000T classifiers,
+    and evaluates ALL trained models zero-shot on a lightweight balanced external DF40
+    benchmark (Tier 5) with 95% bootstrap confidence intervals.
+
+paths:
+  runs_root: "${DFG_RUNS_ROOT:runs}"
+  step01_manifest_dev: "${DFG_RUNS_ROOT:runs}/step01_data_preparation/manifests/hqreenact_dev_zero_leakage_manifest.csv"
+  step02_features_dir: "${DFG_RUNS_ROOT:runs}/step02_ojha_baselines/features"
+  step02_results_dir: "${DFG_RUNS_ROOT:runs}/step02_ojha_baselines/results"
+  step03_runs_dir: "${DFG_RUNS_ROOT:runs}/step03_gend_training"
+  step04_05_runs_dir: "${DFG_RUNS_ROOT:runs}/step04_05_final_evaluation"
+  step06_runs_dir: "${DFG_RUNS_ROOT:runs}/step06_ablations_and_external_eval"
+  external_data_root: "${DFG_EXTERNAL_ROOT:data/external_df40}"
+
+biosig_exact_classifiers:
+  backbones:
+    - "clip_vit_l14"
+    - "dinov2_vit_l14"
+  subset_tag: "dev"
+  svc_c_grid: [0.1, 1.0, 10.0]
+  rf_n_estimators: 1000
+  knn_k: 9
+  degradations:
+    - "clean"
+    - "jpeg_q80"
+    - "jpeg_q60"
+    - "jpeg_q40"
+    - "blur_sigma_1"
+    - "blur_sigma_2"
+    - "resize_112"
+    - "resize_64"
+  real_policy: "matched_attack"
+  seed: 42
+
+naive_cnn_baseline:
+  arch: "resnet50"
+  protocol: "cross_family"
+  folds:
+    - "warping_to_latent"
+    - "latent_to_warping"
+  epochs: 12
+  batch_size: 64
+  lr: 1.0e-4
+  weight_decay: 1.0e-4
+  image_size: 224
+  face_crop: false
+  use_augmentations: false
+  degradations:
+    - "clean"
+    - "jpeg_q80"
+    - "jpeg_q60"
+    - "jpeg_q40"
+    - "blur_sigma_1"
+    - "blur_sigma_2"
+    - "resize_112"
+    - "resize_64"
+  seed: 42
+
+controlled_ablations:
+  primary_backbone: "clip_vit_l14"
+  secondary_backbone: "dinov2_vit_l14"
+  protocol: "cross_family"
+  folds:
+    - "warping_to_latent"
+    - "latent_to_warping"
+  epochs: 20
+  batch_size: 128
+  lr_min: 1.0e-5
+  lr_max: 3.0e-4
+  fft_lr_max: 1.0e-5
+  fft_epochs: 6
+  lora_rank: 4
+  lora_alpha: 8.0
+  lora_dropout: 0.05
+  logit_scale_init: 10.0
+  degradations:
+    - "clean"
+    - "jpeg_q80"
+    - "jpeg_q60"
+    - "jpeg_q40"
+    - "blur_sigma_1"
+    - "blur_sigma_2"
+    - "resize_112"
+    - "resize_64"
+  # Controlled 1-variable-at-a-time ablation ladder (all on exact same 0-leakage split)
+  ladder:
+    - id: "A2_frozen_lp_crop_aug"
+      ablation: "linear_probe"
+      face_crop: true
+      use_augmentations: true
+      logit_scale_init: 10.0
+      description: "Isolates pure effect of face_crop 1.3x + augmentations on frozen ViT"
+    - id: "A3_ln_ce_only"
+      ablation: "ln_ce_only"
+      face_crop: true
+      use_augmentations: true
+      logit_scale_init: null
+      description: "Isolates pure effect of LayerNorm PEFT (0.034%) without L2/Alignment/Uniformity"
+    - id: "A4_full_gend_raw"
+      ablation: "full_gend"
+      face_crop: false
+      use_augmentations: false
+      logit_scale_init: 10.0
+      description: "Full GenD on unmodified raw 256x256 images (direct vs Step 2 Ojha raw)"
+    - id: "O1_lora_qv_gend"
+      ablation: "lora_qv"
+      face_crop: true
+      use_augmentations: true
+      logit_scale_init: 10.0
+      description: "Low-rank Q/V attention PEFT (~0.15% params) + L2+UA testing spatial refocus"
+    - id: "NC_fft_neg_control"
+      ablation: "fft_neg_control"
+      face_crop: true
+      use_augmentations: true
+      logit_scale_init: 10.0
+      description: "Full fine-tuning negative control testing cross-generator sink-class overfitting"
+  seed: 42
+
+external_benchmark:
+  default_preset: "df40_val_hf"
+  n_samples: 2000           # 1,000 real + 1,000 fake (statistically solid 95% CI, ~40-80 MB)
+  n_bootstrap: 1000         # Bootstrap resamples for 95% CI on AUROC & D-EER (%)
+  ci_level: 0.95
+  seed: 42
+  presets:
+    df40_val_hf:
+      name: "DF40-External (HuggingFace pujanpaudel/deepfake_face_classification val)"
+      description: >
+        Public Apache-2.0 DF40 test-derived balanced face benchmark (1,606 real + 1,606 DF40 fake,
+        256x256 RGB PNGs across Face-Swapping, Face-Reenactment, Entire Face Synthesis & Face Editing).
+        Directly mirrors BIOSIG 2026 Exp 9 (HQReenact -> DF40: OpenCLIP SVC 29.08%, DINOv2 SVC 38.78%).
+      homepage: "https://huggingface.co/datasets/pujanpaudel/deepfake_face_classification"
+      download_url: "https://huggingface.co/datasets/pujanpaudel/deepfake_face_classification/resolve/main/val.zip"
+      archive_name: "val.zip"
+      approx_size_mb: 588.0
+      real_subdir: "val/real"
+      fake_subdir: "val/fake"
+      native_resolution: 256
+      is_face_cropped: true
+      biosig2026_reference:
+        experiment: "BIOSIG 2026 Tab. 2-3 Exp 9 (HQReenact -> DF40)"
+        openclip_rf_1000t_eer_pct: 29.14
+        openclip_svc_eer_pct: 29.08
+        dinov2_rf_1000t_eer_pct: 38.28
+        dinov2_svc_eer_pct: 38.78
+    celebdf_v2_local:
+      name: "Celeb-DF v2 (Local / Manual Cropped Faces)"
+      description: >
+        Optional local Celeb-DF v2 cropped faces folder (real/ & fake/ or Celeb-real/ & Celeb-synthesis/).
+        Official access instructions: https://github.com/yuezunli/celeb-deepfakeforensics
+      homepage: "https://github.com/yuezunli/celeb-deepfakeforensics"
+      download_url: ""
+      real_subdir: "real"
+      fake_subdir: "fake"
+      native_resolution: 256
+      is_face_cropped: true
+      biosig2026_reference:
+        experiment: "BIOSIG 2026 Tab. 2-3 Exp 9 (HQReenact -> DF40)"
+        openclip_svc_eer_pct: 29.08
+        dinov2_svc_eer_pct: 38.78
