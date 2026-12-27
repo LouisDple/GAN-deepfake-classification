@@ -66,6 +66,8 @@ CLI OPTIONS
   --degradations DEG [...]   Sec. 4.6 degradations for s01 (default from YAML)
   --layers STR               Strategic Patch-CAM layers (default: 6,12,18,24)
   --n-patch-cam-images INT   Balanced test faces for s02 (default: 24)
+  --curated-attacks STR      Patch-CAM individual overlays: 'auto' (default, lean 9 PNGs) | 'all' | CSV list
+  --no-adapt-center-frac     Keep fixed 58% box in s02 even when face_crop=True
   --ffhq-root PATH           Optional FFHQ 256x256 directory for s03
   --enable-ffhq-paired       Enable paired manifest creation in s03 when FFHQ root exists
   --device NAME              auto | cpu | cuda (default: auto)
@@ -252,6 +254,11 @@ def build_step04_05_commands(
             cmd_s02.extend(["--root-dir", str(args.root_dir)])
         if args.fold:
             cmd_s02.extend(["--fold", str(args.fold)])
+        curated_atks = getattr(args, "curated_attacks", None)
+        if curated_atks is not None:
+            cmd_s02.extend(["--curated-attacks", str(curated_atks)])
+        if getattr(args, "no_adapt_center_frac", False):
+            cmd_s02.append("--no-adapt-center-frac")
         if args.no_plots:
             cmd_s02.append("--no-plots")
         if args.dry_run:
@@ -405,6 +412,16 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--degradations", nargs="+", default=None, help="Sec. 4.6 degradations for s01.")
     parser.add_argument("--layers", default=None, help="Comma-separated strategic layers (default: 6,12,18,24).")
     parser.add_argument("--n-patch-cam-images", type=int, default=None, help="Balanced test faces for s02 (default: 24).")
+    parser.add_argument(
+        "--curated-attacks",
+        default=None,
+        help="Patch-CAM individual overlay selection: 'auto' (1 unseen target/fold, lean output) | 'all' | comma list.",
+    )
+    parser.add_argument(
+        "--no-adapt-center-frac",
+        action="store_true",
+        help="Disable automatic 1.3x face-crop box adaptation in s02.",
+    )
     parser.add_argument("--ffhq-root", default=None, help="Optional FFHQ 256x256 path for s03.")
     parser.add_argument("--enable-ffhq-paired", action="store_true", help="Enable FFHQ paired manifest generation.")
     parser.add_argument("--device", choices=["auto", "cpu", "cuda"], default="auto", help="Compute device.")

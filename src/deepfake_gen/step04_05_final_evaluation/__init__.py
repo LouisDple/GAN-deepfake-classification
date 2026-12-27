@@ -31,12 +31,16 @@ _EXPORTS: dict[str, tuple[str, str]] = {
     "tune_ensemble_weight_on_val": (_S01, "tune_ensemble_weight_on_val"),
     # Step 4.2 — Strategic multi-layer face-overlay Patch-CAM & CAM_bord_%
     "DEFAULT_STRATEGIC_LAYERS": (_S02, "DEFAULT_STRATEGIC_LAYERS"),
+    "PHASE1_DIAGNOSTIC_WORST_FOCUS_RATIO": (_S02, "PHASE1_DIAGNOSTIC_WORST_FOCUS_RATIO"),
     "PHASE2_BASELINE_RANGE": (_S02, "PHASE2_BASELINE_RANGE"),
     "border_energy_ratio": (_S02, "border_energy_ratio"),
+    "center_vs_border_density_ratio": (_S02, "center_vs_border_density_ratio"),
     "compare_frozen_vs_gend_layer_evolution": (_S02, "compare_frozen_vs_gend_layer_evolution"),
+    "compute_effective_face_center_frac": (_S02, "compute_effective_face_center_frac"),
     "compute_layer_heatmaps": (_S02, "compute_layer_heatmaps"),
     "extract_multilayer_spatial_tokens": (_S02, "extract_multilayer_spatial_tokens"),
     "select_balanced_patch_cam_samples": (_S02, "select_balanced_patch_cam_samples"),
+    "uniform_border_baseline_pct": (_S02, "uniform_border_baseline_pct"),
     # Step 4.3 — Optional toggleable FFHQ paired training helper
     "check_ffhq_availability": (_S03, "check_ffhq_availability"),
     "compare_unpaired_vs_paired_results": (_S03, "compare_unpaired_vs_paired_results"),

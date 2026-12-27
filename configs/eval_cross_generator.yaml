@@ -7,9 +7,10 @@ experiment:
   step: "step04_05_final_evaluation"
   description: >
     Zero-cost GenD-CLIP + GenD-DINOv2 probability ensembling, strategic multi-layer
-    (L6 -> L12 -> L18 -> L24) face-overlay Patch-CAM border-energy diagnostics,
-    optional toggleable Phase 4 FFHQ paired training helper, and publication-grade
-    final scoreboard benchmarked against the original HQReenact paper (BIOSIG 2026).
+    (L6 -> L12 -> L18 -> L24) signed face-overlay Patch-CAM diagnostics aligned with
+    Phase 1/2 baselines, optional toggleable Phase 4 FFHQ paired training helper,
+    and publication-grade final scoreboard benchmarked transparently by regime tier
+    against the original HQReenact paper (BIOSIG 2026).
 
 paths:
   runs_root: "${DFG_RUNS_ROOT:runs}"
@@ -57,24 +58,71 @@ degradations:
 patch_cam:
   n_images: 24
   strategic_layers: [6, 12, 18, 24]
+  # Raw FFHQ 256x256 central facial box (Phase 1/2 baseline -> uniform border = 66.32%).
+  # When a checkpoint uses face_crop=True (margin=1.3), the face-aligned box is
+  # automatically adapted to 0.58 / (0.58 * 1.3) = 0.7692 (~76.9%, uniform border = 40.5%)
+  # while ALSO logging the raw 58% box for backwards-compatibility.
   center_frac: 0.58
+  adapt_center_frac_to_face_crop: true
   phase2_baseline_border_pct_range: [55.0, 81.0]
+  # Verbatim Phase 1/2 diagnostic reference (archive/phase0_2_legacy/.../index_heatmaps.csv
+  # and 00_synthese_globale_vrai_vs_faux.png on uncropped 256x256 with center_frac=0.58):
+  # Focus Ratio C/B = (center_energy / 0.3368) / (border_energy / 0.6632); 1.00x = uniform.
+  phase1_diagnostic_reference:
+    uniform_bord_58_pct: 66.32
+    clip_l12_fake_global_bord_pct: 83.0
+    clip_l12_fake_global_focus_ratio: 0.40
+    clip_l12_real_global_bord_pct: 56.0
+    clip_l12_real_global_focus_ratio: 1.55
+    dinov2_l12_real_global_bord_pct: 83.0
+    dinov2_l12_real_global_focus_ratio: 0.40
+    dinov2_l12_fake_global_bord_pct: 55.0
+    dinov2_l12_fake_global_focus_ratio: 1.61
+  # Keep output lean and focused: "auto" renders ONLY 1 representative unseen-target
+  # face overlay per fold (4 models -> 4 overlays + 4 Real-vs-Fake global summaries + 1 curve = 9 PNGs
+  # instead of 29 repetitive PNGs). Pass explicit attacks (e.g. ["HyperReenact", "LIA"]) or "all" if needed.
+  curated_attacks: "auto"
   n_example_faces_per_attack: 1
   seed: 42
 
 # Exact verbatim D-EER (%) benchmarks verified directly from the original HQReenact paper:
-# Facereenactment_Dataset.pdf (BIOSIG 2026) — Tables 2 & 3 and Figures 4 & 5.
+# Facereenactment_Dataset.pdf (BIOSIG 2026) — Table 1, Tables 2 & 3 (Exp 1–12), and Figures 4 & 5.
 paper_reference_hqreenact_biosig2026:
-  citation: "HQReenact Face Reenactment Dataset Paper (BIOSIG 2026, Facereenactment_Dataset.pdf)"
+  citation: "HQReenact: A High-Resolution Face-Reenactment Dataset for Improved Manipulation Detection (BIOSIG 2026, Facereenactment_Dataset.pdf)"
   metric: "D_EER_pct"
+  dataset_table1:
+    resolution: "1024x1024 (GPEN1024-upscaled from 224x244 reenactment outputs)"
+    total_images: 69627
+    total_fake: 34630
+    total_bonafide: 34997
+    hyperreenact_dropped_pose_failures: 361
+    per_algorithm_fake:
+      DaGAN: 5832
+      HyperReenact: 5471
+      LIA: 5833
+      MCNet: 5831
+      MRFA: 5832
+      TPSMM: 5831
+    per_algorithm_bonafide:
+      DaGAN: 5833
+      HyperReenact: 5833
+      LIA: 5833
+      MCNet: 5833
+      MRFA: 5832
+      TPSMM: 5833
   dataset_protocol_note: >
-    The original BIOSIG 2026 paper evaluates on GPEN1024-upscaled HQReenact images in
-    (a) intra-dataset splits where all 6 reenactment generators appear in training (Tables 2-3 Exp 2),
-    (b) cross-dataset transfer from DF40 / DFF into HQReenact (Tables 2-3 Exp 5/7/10), and
-    (c) zero-shot pre-trained SOTA detectors (Effort ICML 2025 Fig. 4, DeiTFake 2026 Fig. 5).
-    By contrast, our study operates on stricter non-upscaled 256x256 PNGs (not_upscaled/)
-    with connected-component zero source/target FFHQ subject leakage across unseen-generator
-    1->5, Nested LOAO, and Cross-Family splits plus GenD Sec. 4.6 degradation stress tests.
+    The original BIOSIG 2026 paper evaluates on GPEN1024-upscaled 1024x1024 HQReenact images
+    (69,627 total, with 361 failed HyperReenact renders removed) across four distinct regimes:
+    (1) Intra-dataset Exp 2 (HQReenact -> HQReenact, all 6 generators seen: 0.19% OpenCLIP SVC, 0.03% DINOv2 SVC);
+    (2) Cross-dataset external INTO HQReenact (Exp 5 DF40->HQ, Exp 7 DFF->HQ, Exp 10 DF40+DFF->HQ);
+    (3) Cross-dataset external OUT OF HQReenact (Exp 8 HQ->DFF: 33.53–48.19%, Exp 9 HQ->DF40: 29.08–38.78%, plus Exp 11–12 complement);
+    (4) Zero-shot pre-trained SOTA detectors with zero HQReenact training (Effort ICML 2025 Fig. 4: 4.15–7.07%, mean 5.03%; DeiTFake 2026 Fig. 5: 38.24–47.13%, mean 40.85%).
+    By contrast, our study operates on raw non-upscaled 256x256 PNGs (not_upscaled/, 12,000-image zero-leakage dev split,
+    still containing 6.67% collapsed HyperReenact noise files in test and a strong raw-blur shortcut lap_var AUC=0.981)
+    and evaluates unseen-generator generalization INSIDE HQReenact (1->5, Nested LOAO, Cross-Family) plus GenD Sec. 4.6
+    degradation stress tests (JPEG/blur/resize). Intra-HQReenact unseen-generator scores are therefore STRICTLY HARDER
+    than Paper Exp 2, yet STRICTLY EASIER than zero-shot Effort or external cross-dataset Exp 5/7/8/9/10 and must NOT be
+    compared directly as apples-to-apples without grouping by difficulty tier.
   intra_dataset_exp2:
     openclip_rf_100t: 1.63
     openclip_rf_500t: 1.42
@@ -86,16 +134,61 @@ paper_reference_hqreenact_biosig2026:
     dinov2_svc: 0.03
   cross_dataset_to_hqreenact:
     df40_to_hqreenact:
+      openclip_rf_100t: 12.17
+      openclip_rf_500t: 11.29
       openclip_rf_1000t: 11.31
       openclip_svc: 4.60
+      dinov2_rf_100t: 26.26
+      dinov2_rf_500t: 25.54
       dinov2_rf_1000t: 25.48
       dinov2_svc: 22.73
     dff_to_hqreenact:
+      openclip_rf_100t: 14.35
+      openclip_rf_500t: 12.99
+      openclip_rf_1000t: 12.78
       openclip_svc: 14.09
+      dinov2_rf_100t: 36.62
+      dinov2_rf_500t: 35.36
+      dinov2_rf_1000t: 35.09
       dinov2_svc: 45.17
     df40_dff_to_hqreenact:
+      openclip_rf_100t: 11.86
+      openclip_rf_500t: 10.59
+      openclip_rf_1000t: 10.47
       openclip_svc: 6.53
+      dinov2_rf_100t: 31.42
+      dinov2_rf_500t: 28.64
+      dinov2_rf_1000t: 28.24
       dinov2_svc: 29.73
+  cross_dataset_from_hqreenact:
+    hqreenact_to_dff_exp8:
+      openclip_rf_100t: 34.07
+      openclip_rf_500t: 33.53
+      openclip_rf_1000t: 33.63
+      openclip_svc: 40.20
+      dinov2_rf_100t: 48.97
+      dinov2_rf_500t: 48.73
+      dinov2_rf_1000t: 48.64
+      dinov2_svc: 48.19
+    hqreenact_to_df40_exp9:
+      openclip_rf_100t: 30.39
+      openclip_rf_500t: 29.31
+      openclip_rf_1000t: 29.14
+      openclip_svc: 29.08
+      dinov2_rf_100t: 38.92
+      dinov2_rf_500t: 38.41
+      dinov2_rf_1000t: 38.28
+      dinov2_svc: 38.78
+    df40_hqreenact_to_dff_exp11:
+      openclip_rf_1000t: 31.91
+      openclip_svc: 28.89
+      dinov2_rf_1000t: 45.10
+      dinov2_svc: 41.10
+    dff_hqreenact_to_df40_exp12:
+      openclip_rf_1000t: 31.54
+      openclip_svc: 28.37
+      dinov2_rf_1000t: 40.78
+      dinov2_svc: 30.49
   sota_per_generator_eer_pct:
     effort_icml2025:
       DaGAN: 4.19

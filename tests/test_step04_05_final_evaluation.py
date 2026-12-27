@@ -35,14 +35,17 @@ from deepfake_gen.step04_05_final_evaluation import (
     border_energy_ratio,
     build_final_scoreboard,
     build_step04_05_commands,
+    center_vs_border_density_ratio,
     check_ffhq_availability,
     combine_ensemble_probabilities,
     compare_frozen_vs_gend_layer_evolution,
     compare_unpaired_vs_paired_results,
+    compute_effective_face_center_frac,
     compute_softmax_fake_probs,
     evaluate_gend_ensemble,
     prepare_paired_training_manifest,
     tune_ensemble_weight_on_val,
+    uniform_border_baseline_pct,
 )
 from deepfake_gen.utils.io import load_yaml_config
 
@@ -267,10 +270,13 @@ def test_end_to_end_gend_probability_ensemble_cpu(tmp_path: Path) -> None:
     )
 
     test_df = res["test_df"]
+    per_gen_df = res["per_generator_df"]
     deg_df = res["degradation_df"]
     assert (out_dir / "ensemble_test_results.csv").is_file()
+    assert (out_dir / "ensemble_per_generator_results.csv").is_file()
     assert (out_dir / "ensemble_degradation_robustness.csv").is_file()
     assert (out_dir / "ensemble_summary.json").is_file()
+    assert "HyperReenact" in set(per_gen_df["test_attack"].tolist())
 
     models_found = set(test_df["model_name"].tolist())
     assert {
@@ -303,6 +309,16 @@ def test_border_energy_ratio_exact_phase2e_values() -> None:
     h_unif = np.ones((224, 224), dtype=np.float32)
     bord_unif = border_energy_ratio(h_unif, center_frac=0.58)
     assert 65.5 <= bord_unif <= 67.5
+    assert uniform_border_baseline_pct(224, 0.58) == pytest.approx(bord_unif, abs=1e-4)
+
+    # Area-normalized Focus Ratio (C/B): uniform == 1.00x, border-only == 0.0x, face-crop adapts 0.58 -> 0.7692
+    assert center_vs_border_density_ratio(h_unif, center_frac=0.58) == pytest.approx(1.0, abs=1e-4)
+    assert center_vs_border_density_ratio(h_border, center_frac=0.58) == pytest.approx(0.0, abs=1e-6)
+    assert compute_effective_face_center_frac(0.58, face_crop=False, crop_margin=1.3) == pytest.approx(0.58)
+    assert compute_effective_face_center_frac(0.58, face_crop=True, crop_margin=1.3) == pytest.approx(
+        1.0 / 1.3, abs=1e-4
+    )
+    assert uniform_border_baseline_pct(224, 1.0 / 1.3) < 42.0
 
 
 def test_multilayer_patch_cam_frozen_vs_gend_evolution_cpu(tmp_path: Path) -> None:
@@ -329,8 +345,9 @@ def test_multilayer_patch_cam_frozen_vs_gend_evolution_cpu(tmp_path: Path) -> No
         layers=(6, 12, 18, 24),
         n_images=12,
         center_frac=0.58,
+        curated_attacks="auto",
         device="cpu",
-        save_plots=False,
+        save_plots=True,
         seed=42,
     )
 
@@ -345,10 +362,16 @@ def test_multilayer_patch_cam_frozen_vs_gend_evolution_cpu(tmp_path: Path) -> No
 
     assert set(evo_df["stage"].unique()) == {"frozen_before", "gend_after"}
     assert set(evo_df["layer"].unique()) == {6, 12, 18, 24}
-    assert "ALL" in set(evo_df["attack"].unique())
+    assert {"ALL", "ALL_REAL", "ALL_FAKE"}.issubset(set(evo_df["attack"].unique()))
+    assert "face_focus_ratio_mean" in evo_df.columns
+    assert "cam_bord_face_pct_mean" in evo_df.columns
     assert len(sum_df) == 1
     assert len(img_df) == 12 * 2 * 4  # 12 faces x 2 stages x 4 strategic layers
     assert np.all((img_df["cam_bord_pct"] >= 0.0) & (img_df["cam_bord_pct"] <= 100.0))
+    # Curated 'auto' keeps output lean: 1 curve + 1 signed REAL-vs-FAKE summary + 1 unseen-target overlay = 3 PNGs
+    pngs = sorted(out_dir.glob("*.png"))
+    assert len(pngs) == 3, f"Expected 3 curated PNGs for 1 checkpoint, got {[p.name for p in pngs]}"
+    assert any("HyperReenact" in p.name for p in pngs)
 
 
 # ==============================================================================
@@ -450,6 +473,10 @@ def test_eval_config_verbatim_biosig2026_benchmarks_and_scoreboard_merge(tmp_pat
     assert ref["sota_per_generator_eer_pct"]["effort_icml2025"]["LIA"] == pytest.approx(7.07)
     assert ref["sota_per_generator_eer_pct"]["deitfake_2026"]["mean"] == pytest.approx(40.85)
     assert ref["sota_per_generator_eer_pct"]["deitfake_2026"]["HyperReenact"] == pytest.approx(47.13)
+    # Also verify verbatim Exp 8 (HQ->DFF) and Exp 9 (HQ->DF40) out-of-HQReenact transfer benchmarks
+    assert ref["cross_dataset_from_hqreenact"]["hqreenact_to_dff_exp8"]["openclip_svc"] == pytest.approx(40.20)
+    assert ref["cross_dataset_from_hqreenact"]["hqreenact_to_df40_exp9"]["openclip_svc"] == pytest.approx(29.08)
+    assert ref["cross_dataset_from_hqreenact"]["hqreenact_to_df40_exp9"]["dinov2_svc"] == pytest.approx(38.78)
 
     # Create mock Step 2, Step 3, Step 4 Ensemble, and Patch-CAM CSVs
     s2_dir = tmp_path / "s2" / "clip_vit_l14"
@@ -614,8 +641,13 @@ def test_eval_config_verbatim_biosig2026_benchmarks_and_scoreboard_merge(tmp_pat
 
     paper_df = res["paper_df"]
     assert set(paper_df["comparison_scope"].unique()) == {"overall", "per_generator"}
+    overall_tiers = set(paper_df[paper_df["comparison_scope"] == "overall"]["tier_rank"].astype(int).unique())
+    assert {1, 2, 3, 4, 5}.issubset(overall_tiers)
     per_gen = paper_df[paper_df["comparison_scope"] == "per_generator"]
     assert set(ATTACKS).issubset(set(per_gen["generator"].unique()))
+    # Partial 1/6 cross_family coverage must never masquerade as a 6-generator mean!
+    assert "n/a (partial)" in md
+    assert "HQReenact -> DF40" in md
 
 
 # ==============================================================================

@@ -25,6 +25,7 @@ Strict Cross-Generator Calibration Discipline:
 
 Outputs written into ``<output-dir>`` (default: ``runs/step04_05_final_evaluation/ensemble``):
   - ``ensemble_test_results.csv`` (individual backbones + 50/50 ensemble + val-tuned ensemble)
+  - ``ensemble_per_generator_results.csv`` (zero-extra-cost per-generator breakdown across multi-attack folds)
   - ``ensemble_degradation_robustness.csv`` (clean + Sec. 4.6 degradations)
   - ``ensemble_summary.json``
 
@@ -549,6 +550,7 @@ def evaluate_gend_ensemble(
 
     deg_list = _parse_degradations_arg(degradations)
     test_rows: list[dict[str, Any]] = []
+    per_gen_rows: list[dict[str, Any]] = []
     deg_rows: list[dict[str, Any]] = []
     pair_summaries: list[dict[str, Any]] = []
 
@@ -687,32 +689,33 @@ def evaluate_gend_ensemble(
                 for entry in configs_to_eval:
                     p_comb = combine_ensemble_probabilities([p_te_a, p_te_b], [entry["w_a"], entry["w_b"]])
                     m = compute_detection_metrics(y_te, p_comb, threshold=entry["thr_val"])
-                    test_rows.append(
-                        {
-                            "model_name": entry["model_name"],
-                            "setup": entry["setup"],
-                            "backbone": entry["backbone"],
-                            "ablation": eff_ablation,
-                            "protocol": proto,
-                            "fold_name": fold_obj.fold_name,
-                            "train_attacks": ",".join(fold_obj.train_attacks),
-                            "val_attacks": ",".join(fold_obj.val_attacks),
-                            "test_attack": test_atk,
-                            "is_unseen": bool(test_atk != train_atk),
-                            "is_val_attack": bool(test_atk == val_atk),
-                            "degradation": "clean",
-                            "weight_a": entry["w_a"],
-                            "weight_b": entry["w_b"],
-                            "n_test": int(len(atk_df)),
-                            **m,
-                            "val_AUROC": entry["val_AUROC"],
-                            "val_AP": entry["val_AP"],
-                            "val_D_EER_pct": entry["val_D_EER_pct"],
-                            "thr_val": entry["thr_val"],
-                            "checkpoint_a": ckpt_a.as_posix(),
-                            "checkpoint_b": ckpt_b.as_posix(),
-                        }
-                    )
+                    row_1to5 = {
+                        "model_name": entry["model_name"],
+                        "setup": entry["setup"],
+                        "backbone": entry["backbone"],
+                        "ablation": eff_ablation,
+                        "protocol": proto,
+                        "fold_name": fold_obj.fold_name,
+                        "train_attacks": ",".join(fold_obj.train_attacks),
+                        "val_attacks": ",".join(fold_obj.val_attacks),
+                        "test_attack": test_atk,
+                        "is_unseen": bool(test_atk != train_atk),
+                        "is_val_attack": bool(test_atk == val_atk),
+                        "degradation": "clean",
+                        "weight_a": entry["w_a"],
+                        "weight_b": entry["w_b"],
+                        "n_test": int(len(atk_df)),
+                        **m,
+                        "val_AUROC": entry["val_AUROC"],
+                        "val_AP": entry["val_AP"],
+                        "val_D_EER_pct": entry["val_D_EER_pct"],
+                        "thr_val": entry["thr_val"],
+                        "checkpoint_a": ckpt_a.as_posix(),
+                        "checkpoint_b": ckpt_b.as_posix(),
+                    }
+                    test_rows.append(row_1to5)
+                    if bool(test_atk != train_atk):
+                        per_gen_rows.append(dict(row_1to5))
         else:
             y_te, p_te_a = _predict_fake_probs_on_df(
                 model_a, fold_test_df, root_dir, spec_a, img_size_a, face_crop_a, crop_margin_a, "clean", batch_size, precision
@@ -751,6 +754,48 @@ def evaluate_gend_ensemble(
                     }
                 )
 
+            # Zero-extra-cost per-generator slicing across pooled folds (e.g. latent_to_warping -> 4 generators).
+            atk_col = fold_test_df["attack"].astype(str).to_numpy()
+            for single_atk in fold_obj.test_attacks:
+                if real_policy == "matched_attack":
+                    m_atk = atk_col == str(single_atk)
+                else:
+                    m_atk = (atk_col == str(single_atk)) | (y_te == 0)
+                y_sub = y_te[m_atk]
+                if len(y_sub) < 2 or len(np.unique(y_sub)) < 2:
+                    continue
+                pa_sub = p_te_a[m_atk]
+                pb_sub = p_te_b[m_atk]
+                for entry in configs_to_eval:
+                    p_sub = combine_ensemble_probabilities([pa_sub, pb_sub], [entry["w_a"], entry["w_b"]])
+                    m_sub = compute_detection_metrics(y_sub, p_sub, threshold=entry["thr_val"])
+                    per_gen_rows.append(
+                        {
+                            "model_name": entry["model_name"],
+                            "setup": entry["setup"],
+                            "backbone": entry["backbone"],
+                            "ablation": eff_ablation,
+                            "protocol": proto,
+                            "fold_name": fold_obj.fold_name,
+                            "train_attacks": ",".join(fold_obj.train_attacks),
+                            "val_attacks": ",".join(fold_obj.val_attacks),
+                            "test_attack": str(single_atk),
+                            "is_unseen": True,
+                            "is_val_attack": False,
+                            "degradation": "clean",
+                            "weight_a": entry["w_a"],
+                            "weight_b": entry["w_b"],
+                            "n_test": int(m_atk.sum()),
+                            **m_sub,
+                            "val_AUROC": entry["val_AUROC"],
+                            "val_AP": entry["val_AP"],
+                            "val_D_EER_pct": entry["val_D_EER_pct"],
+                            "thr_val": entry["thr_val"],
+                            "checkpoint_a": ckpt_a.as_posix(),
+                            "checkpoint_b": ckpt_b.as_posix(),
+                        }
+                    )
+
         # 3) GenD Sec. 4.6 degradation robustness sweep using FROZEN clean thr_val.
         for deg in deg_list:
             if deg == "clean" and clean_fold_cache is not None:
@@ -788,12 +833,15 @@ def evaluate_gend_ensemble(
     out_dir = Path(output_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
     test_df = pd.DataFrame(test_rows, columns=list(TEST_CSV_COLUMNS))
+    per_gen_df = pd.DataFrame(per_gen_rows, columns=list(TEST_CSV_COLUMNS))
     deg_df = pd.DataFrame(deg_rows, columns=list(DEGRADATION_CSV_COLUMNS))
 
     p_test = out_dir / "ensemble_test_results.csv"
+    p_per_gen = out_dir / "ensemble_per_generator_results.csv"
     p_deg = out_dir / "ensemble_degradation_robustness.csv"
     p_json = out_dir / "ensemble_summary.json"
     test_df.to_csv(p_test, index=False)
+    per_gen_df.to_csv(p_per_gen, index=False)
     deg_df.to_csv(p_deg, index=False)
 
     summary = {
@@ -804,6 +852,7 @@ def evaluate_gend_ensemble(
         "pairs": pair_summaries,
         "artifacts": {
             "test_csv": p_test.as_posix(),
+            "per_generator_csv": p_per_gen.as_posix(),
             "degradation_csv": p_deg.as_posix(),
             "summary_json": p_json.as_posix(),
         },
@@ -811,6 +860,7 @@ def evaluate_gend_ensemble(
     p_json.write_text(json.dumps(summary, indent=2), encoding="utf-8")
     return {
         "test_df": test_df,
+        "per_generator_df": per_gen_df,
         "degradation_df": deg_df,
         "summary": summary,
     }
@@ -953,9 +1003,10 @@ def main(argv: list[str] | None = None) -> None:
         f"[Step 4.1 OK] Evaluated {res['summary']['n_pairs']} paired checkpoint fold(s) "
         f"across degradations={degradations}"
     )
-    print(f"  - Clean test CSV  : {arts['test_csv']} ({len(res['test_df'])} rows)")
-    print(f"  - Degradation CSV : {arts['degradation_csv']} ({len(res['degradation_df'])} rows)")
-    print(f"  - Summary JSON    : {arts['summary_json']}")
+    print(f"  - Clean test CSV     : {arts['test_csv']} ({len(res['test_df'])} rows)")
+    print(f"  - Per-generator CSV  : {arts['per_generator_csv']} ({len(res['per_generator_df'])} rows)")
+    print(f"  - Degradation CSV    : {arts['degradation_csv']} ({len(res['degradation_df'])} rows)")
+    print(f"  - Summary JSON       : {arts['summary_json']}")
 
 
 if __name__ == "__main__":

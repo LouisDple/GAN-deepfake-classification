@@ -1,47 +1,59 @@
-"""Step 5 — Final Master Cross-Generator Scoreboard, HQReenact BIOSIG 2026 Benchmark & Figures.
+"""Step 5 — Final Master Cross-Generator Scoreboard, Tiered HQReenact BIOSIG 2026 Benchmark & Figures.
 
 ================================================================================
 PURPOSE IN THE CROSS-GENERATOR PIPELINE (STEPS 4 & 5)
 ================================================================================
-Aggregates ALL synced results across the entire project into a defense-ready
-publication package under ``runs/step04_05_final_evaluation/scoreboard/``:
+Aggregates ALL synced results across the entire project into a transparent,
+defense-ready publication package under ``runs/step04_05_final_evaluation/scoreboard/``:
 
-  1. **Master Cross-Generator Scoreboard (``final_master_scoreboard.csv``):**
-     Unifies Step 2 Ojha baselines (Linear Probe & Best Cosine k-NN), Step 3
-     GenD LN-Tuning (``Setup 3 LN+CE`` & ``Setup 4 Full GenD`` across ``CLIP``
-     and ``DINOv2``), and Step 4 Zero-Cost Probability Ensembles (``50/50`` &
-     ``Val-Tuned``) across ``one_to_five``, ``nested_loao``, and ``cross_family``.
-  2. **Direct Benchmark vs. Original HQReenact Paper (``final_vs_hqreenact_paper_comparison.csv``):**
-     Compares overall AND per-generator (``DaGAN, HyperReenact, LIA, MCNet, MRFA,
-     TPSMM``) D-EER (%) verbatim against ``Facereenactment_Dataset.pdf`` (BIOSIG 2026):
-       - Intra-dataset Exp 2 (``OpenCLIP+SVC 0.19%``, ``DINOv2+SVC 0.03%``)
-       - Cross-dataset ``DF40 -> HQReenact`` (``OpenCLIP+SVC 4.60%``, ``DINOv2+SVC 22.73%``)
-       - Cross-dataset ``DFF -> HQReenact`` (``14.09% / 45.17%``) & ``DF40+DFF`` (``6.53% / 29.73%``)
-       - Zero-shot SOTA ``Effort (ICML 2025)`` (``4.15%–7.07%``, mean ``5.03%``) &
-         ``DeiTFake (2026)`` (``38.24%–47.13%``, mean ``40.85%``)
-     Includes an explicit **Methodological Protocol Comparison Note** detailing
-     GPEN1024-upscaled vs. non-upscaled 256x256 zero-leakage unseen-generator splits.
-  3. **GenD Sec. 4.6 Degradation Robustness (``final_degradation_comparison.csv``):**
-     Compares Frozen Ojha vs. GenD LN-Tuned vs. GenD Ensemble across Gaussian
-     blur, JPEG compression, and downscale-upscale resize under frozen clean ``thr_val``.
-  4. **Strategic Multi-Layer Patch-CAM Proof (``L6 -> L12 -> L18 -> L24``):**
-     Integrates ``CAM_bord_%`` and ``Attn_bord_%`` layer evolution (Frozen Before
-     vs. GenD After vs. Phase 2 ``55-81%`` background-border baseline).
-  5. **Defense-Ready Report & Figures:**
+  1. **Protocol-Matched & Master Cross-Generator Scoreboard (``final_master_scoreboard.csv``):**
+     - Highlights a strict **Protocol-Matched `cross_family` Direct Comparison**
+       (Step 2 Ojha vs. Step 3 GenD vs. Step 4 Ensemble on the exact same 2 folds,
+       explicitly documenting preprocessing asymmetry: raw 256x256 vs. face_crop 1.3x + aug,
+       training sample counts, `logit_scale`, and Val-Tuned weights).
+     - Unifies all Step 2 (`one_to_five`, `nested_loao`, `cross_family`), Step 3 GenD,
+       and Step 4 Zero-Cost Probability Ensembles (`50/50` & `Val-Tuned`).
+  2. **Tiered Closest-Conditions Benchmark vs. Original HQReenact Paper
+     (``final_vs_hqreenact_paper_comparison.csv``):**
+     Separates verbatim ``Facereenactment_Dataset.pdf`` (BIOSIG 2026, Tables 1–3 & Figs. 4–5)
+     and project metrics into **5 non-conflated difficulty tiers**:
+       - **Tier 1 — Intra-Dataset (Seen Generators):** Paper Exp 2 (`OpenCLIP SVC 0.19%`,
+         `DINOv2 SVC 0.03%`) vs. our closest match: Step 2 `1->5` In-Domain Diagonal
+         (`train == test`, `CLIP LP 0.17%`, `DINOv2 LP 0.56%`).
+       - **Tier 2 — Unseen Generator Intra-HQReenact (Clean 256x256, 0-Leakage):**
+         Not evaluated in the original paper (strictly harder than Exp 2, strictly easier
+         than external cross-dataset / zero-shot).
+       - **Tier 3 — Degraded Unseen Generators (`JPEG q40` / `Blur σ=2`):**
+         Shortcut-disrupted domain shift inside HQReenact.
+       - **Tier 4 — External Cross-Dataset INTO HQReenact & Zero-Shot SOTA:**
+         Paper Exp 5 (`DF40 -> HQ`), Exp 7 (`DFF -> HQ`), Exp 10 (`DF40+DFF -> HQ`),
+         `Effort (ICML 2025)` (`4.15–7.07%`, mean `5.03%`) & `DeiTFake (2026)` (`40.85%`).
+       - **Tier 5 — External Cross-Dataset OUT OF HQReenact:**
+         Paper Exp 8 (`HQ -> DFF`: `33.53–48.64%`), Exp 9 (`HQ -> DF40`: `29.08–38.78%`),
+         Exp 11 (`DF40+HQ -> DFF`), Exp 12 (`DFF+HQ -> DF40`).
+     - **Honest Per-Generator Table (Section 2.2):** Reports `Coverage` (`6/6`, `5/6`, `1/6`)
+       and `4-Warp Pooled` (`latent_to_warping`), never reporting a 1-generator score as a
+       6-generator mean. Automatically uses ``ensemble_per_generator_results.csv`` when present.
+  3. **Protocol-Isolated GenD Sec. 4.6 Degradation Robustness (``final_degradation_comparison.csv``):**
+     Separates `cross_family` (protocol-matched across Steps 2, 3, 4) from `nested_loao`
+     (Step 2 only) — preventing protocol mixing and NaN gaps in ``fig02``.
+  4. **Calibrated Multi-Layer Patch-CAM Evolution (`L6 -> L12 -> L18 -> L24`):**
+     Reports both raw `58%`-box `CAM_bord_%` (noting its exact `66.32%` uniform baseline),
+     face-aligned `CAM_bord_face_%` (when available), and **Area-Normalized Facial Focus Ratio
+     (`C/B`, `1.00x = uniform`, `>1.0x = face focus`)** directly comparable to Phase 1/2 (`0.40x`).
+  5. **Defense-Ready Report & 4 Clean Publication Figures:**
      - ``final_master_scoreboard.md``
-     - ``fig01_cross_generator_comparison.png``
-     - ``fig02_degradation_robustness_curves.png`` (GenD Fig. 5 multi-panel)
-     - ``fig03_patch_cam_layer_evolution_border_energy.png``
-     - ``fig04_per_generator_eer_vs_hqreenact_paper.png``
+     - ``fig01_cross_generator_comparison.png`` (5-tier regime-separated comparison)
+     - ``fig02_degradation_robustness_curves.png`` (strictly protocol-matched `cross_family`)
+     - ``fig03_patch_cam_layer_evolution_border_energy.png`` (Border % vs Uniform + Focus Ratio `C/B`)
+     - ``fig04_per_generator_eer_vs_hqreenact_paper.png`` (6/6 generators + Cross-Family panel)
 
 ================================================================================
 WHERE TO RUN (LOCAL CPU vs. GOOGLE COLAB PRO)
 ================================================================================
-- **LOCAL LINUX CPU:** Runs in ~1 second directly on your synced Drive CSVs
-  (zero GPU / zero PyTorch required!).
+- **LOCAL LINUX CPU:** Runs in ~1 second directly on synced CSVs (zero PyTorch required).
 - **GOOGLE COLAB PRO:** Automatically executed as Step 5.4 at the end of
-  ``colab/04_step04_05_ensemble_patchcam_and_scoreboard.ipynb`` (where
-  ``matplotlib`` is preinstalled to render all high-DPI PNG figures).
+  ``colab/04_step04_05_ensemble_patchcam_and_scoreboard.ipynb``.
 
 ================================================================================
 HOW TO EXECUTE IN YOUR UBUNTU TERMINAL (SIMPLE COMMANDS)
@@ -77,6 +89,10 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
+from deepfake_gen.step04_05_final_evaluation.s02_patch_cam_border_diagnostics import (
+    PHASE1_DIAGNOSTIC_WORST_FOCUS_RATIO,
+    uniform_border_baseline_pct,
+)
 from deepfake_gen.utils.io import load_yaml_config, resolve_repo_root
 
 CANONICAL_GENERATORS: tuple[str, ...] = (
@@ -88,18 +104,31 @@ CANONICAL_GENERATORS: tuple[str, ...] = (
     "TPSMM",
 )
 
-# Default fallback BIOSIG 2026 numbers (mirrors configs/eval_cross_generator.yaml verbatim).
+TIER_LABELS: dict[int, str] = {
+    1: "Tier 1 — Intra-Dataset (Seen Generators)",
+    2: "Tier 2 — Unseen Generator Intra-HQ (Clean, 0-Leak)",
+    3: "Tier 3 — Degraded Unseen Gen (JPEG q40 / Blur σ=2)",
+    4: "Tier 4 — External Cross-Dataset INTO HQ & Zero-Shot",
+    5: "Tier 5 — External Cross-Dataset OUT OF HQ (Paper)",
+}
+
+# Exact fallback BIOSIG 2026 numbers (mirrors configs/eval_cross_generator.yaml verbatim).
 DEFAULT_BIOSIG2026_PAPER_REF: dict[str, Any] = {
-    "citation": "HQReenact Face Reenactment Dataset Paper (BIOSIG 2026, Facereenactment_Dataset.pdf)",
+    "citation": "HQReenact: A High-Resolution Face-Reenactment Dataset for Improved Manipulation Detection (BIOSIG 2026, Facereenactment_Dataset.pdf)",
     "metric": "D_EER_pct",
     "dataset_protocol_note": (
-        "The original BIOSIG 2026 paper evaluates on GPEN1024-upscaled HQReenact images in "
-        "(a) intra-dataset splits where all 6 reenactment generators appear in training (Tables 2-3 Exp 2), "
-        "(b) cross-dataset transfer from DF40 / DFF into HQReenact (Tables 2-3 Exp 5/7/10), and "
-        "(c) zero-shot pre-trained SOTA detectors (Effort ICML 2025 Fig. 4, DeiTFake 2026 Fig. 5). "
-        "By contrast, our study operates on stricter non-upscaled 256x256 PNGs (not_upscaled/) "
-        "with connected-component zero source/target FFHQ subject leakage across unseen-generator "
-        "1->5, Nested LOAO, and Cross-Family splits plus GenD Sec. 4.6 degradation stress tests."
+        "The original BIOSIG 2026 paper evaluates on GPEN1024-upscaled 1024x1024 HQReenact images "
+        "(69,627 total, with 361 failed HyperReenact renders removed) across four distinct regimes: "
+        "(1) Intra-dataset Exp 2 (all 6 generators seen: 0.19% OpenCLIP SVC, 0.03% DINOv2 SVC); "
+        "(2) Cross-dataset external INTO HQReenact (Exp 5 DF40->HQ, Exp 7 DFF->HQ, Exp 10 DF40+DFF->HQ); "
+        "(3) Cross-dataset external OUT OF HQReenact (Exp 8 HQ->DFF: 33.53-48.64%, Exp 9 HQ->DF40: 29.08-38.78%, plus Exp 11-12); "
+        "(4) Zero-shot pre-trained SOTA detectors with zero HQReenact training (Effort ICML 2025 Fig. 4: 4.15-7.07%, mean 5.03%; "
+        "DeiTFake 2026 Fig. 5: 38.24-47.13%, mean 40.85%). "
+        "By contrast, our study operates on raw non-upscaled 256x256 PNGs (not_upscaled/, 12,000-image zero-leakage dev split, "
+        "retaining 6.67% collapsed HyperReenact noise renders in test and a strong raw-blur shortcut lap_var AUC=0.981) "
+        "and evaluates unseen-generator generalization INSIDE HQReenact (1->5, Nested LOAO, Cross-Family) plus GenD Sec. 4.6 "
+        "degradation stress tests. Intra-HQReenact unseen-generator scores are strictly harder than Paper Exp 2, yet strictly "
+        "easier than zero-shot Effort or external cross-dataset Exp 5/7/8/9/10 and are therefore grouped into 5 explicit difficulty tiers."
     ),
     "intra_dataset_exp2": {
         "openclip_rf_100t": 1.63,
@@ -113,18 +142,68 @@ DEFAULT_BIOSIG2026_PAPER_REF: dict[str, Any] = {
     },
     "cross_dataset_to_hqreenact": {
         "df40_to_hqreenact": {
+            "openclip_rf_100t": 12.17,
+            "openclip_rf_500t": 11.29,
             "openclip_rf_1000t": 11.31,
             "openclip_svc": 4.60,
+            "dinov2_rf_100t": 26.26,
+            "dinov2_rf_500t": 25.54,
             "dinov2_rf_1000t": 25.48,
             "dinov2_svc": 22.73,
         },
         "dff_to_hqreenact": {
+            "openclip_rf_100t": 14.35,
+            "openclip_rf_500t": 12.99,
+            "openclip_rf_1000t": 12.78,
             "openclip_svc": 14.09,
+            "dinov2_rf_100t": 36.62,
+            "dinov2_rf_500t": 35.36,
+            "dinov2_rf_1000t": 35.09,
             "dinov2_svc": 45.17,
         },
         "df40_dff_to_hqreenact": {
+            "openclip_rf_100t": 11.86,
+            "openclip_rf_500t": 10.59,
+            "openclip_rf_1000t": 10.47,
             "openclip_svc": 6.53,
+            "dinov2_rf_100t": 31.42,
+            "dinov2_rf_500t": 28.64,
+            "dinov2_rf_1000t": 28.24,
             "dinov2_svc": 29.73,
+        },
+    },
+    "cross_dataset_from_hqreenact": {
+        "hqreenact_to_dff_exp8": {
+            "openclip_rf_100t": 34.07,
+            "openclip_rf_500t": 33.53,
+            "openclip_rf_1000t": 33.63,
+            "openclip_svc": 40.20,
+            "dinov2_rf_100t": 48.97,
+            "dinov2_rf_500t": 48.73,
+            "dinov2_rf_1000t": 48.64,
+            "dinov2_svc": 48.19,
+        },
+        "hqreenact_to_df40_exp9": {
+            "openclip_rf_100t": 30.39,
+            "openclip_rf_500t": 29.31,
+            "openclip_rf_1000t": 29.14,
+            "openclip_svc": 29.08,
+            "dinov2_rf_100t": 38.92,
+            "dinov2_rf_500t": 38.41,
+            "dinov2_rf_1000t": 38.28,
+            "dinov2_svc": 38.78,
+        },
+        "df40_hqreenact_to_dff_exp11": {
+            "openclip_rf_1000t": 31.91,
+            "openclip_svc": 28.89,
+            "dinov2_rf_1000t": 45.10,
+            "dinov2_svc": 41.10,
+        },
+        "dff_hqreenact_to_df40_exp12": {
+            "openclip_rf_1000t": 31.54,
+            "openclip_svc": 28.37,
+            "dinov2_rf_1000t": 40.78,
+            "dinov2_svc": 30.49,
         },
     },
     "sota_per_generator_eer_pct": {
@@ -151,7 +230,7 @@ DEFAULT_BIOSIG2026_PAPER_REF: dict[str, Any] = {
 
 
 # ==============================================================================
-# 1. Safe CSV Discovery & Aggregation Helpers
+# 1. Safe CSV/JSON Discovery & Aggregation Helpers
 # ==============================================================================
 
 
@@ -176,6 +255,24 @@ def _read_concat_csvs(root: str | Path | None, filename: str) -> pd.DataFrame:
     return pd.concat(parts, ignore_index=True)
 
 
+def _read_json_map_by_filename(root: str | Path | None, filename: str) -> list[dict[str, Any]]:
+    if root is None:
+        return []
+    base = Path(root)
+    if not base.is_dir():
+        return []
+    out: list[dict[str, Any]] = []
+    for p in sorted(base.rglob(filename)):
+        try:
+            payload = json.loads(p.read_text(encoding="utf-8"))
+            if isinstance(payload, dict):
+                payload["_source_json"] = p.as_posix()
+                out.append(payload)
+        except Exception:
+            continue
+    return out
+
+
 def _safe_mean(df: pd.DataFrame, col: str) -> float:
     if df.empty or col not in df.columns or df[col].dropna().empty:
         return float("nan")
@@ -188,11 +285,24 @@ def _safe_std(df: pd.DataFrame, col: str) -> float:
     return float(df[col].astype(float).std(ddof=0))
 
 
+def _safe_sum_int(df: pd.DataFrame, col: str) -> int | None:
+    if df.empty or col not in df.columns or df[col].dropna().empty:
+        return None
+    return int(round(float(df[col].astype(float).sum())))
+
+
 def _filter_unseen(df: pd.DataFrame) -> pd.DataFrame:
     if df.empty or "is_unseen" not in df.columns:
         return df
     mask = df["is_unseen"].astype(str).str.lower().isin({"true", "1"})
     return df[mask] if mask.any() else df
+
+
+def _filter_in_domain(df: pd.DataFrame) -> pd.DataFrame:
+    if df.empty or "is_unseen" not in df.columns:
+        return pd.DataFrame()
+    mask = df["is_unseen"].astype(str).str.lower().isin({"false", "0"})
+    return df[mask]
 
 
 def _fmt(val: Any, digits: int = 2) -> str:
@@ -203,6 +313,19 @@ def _fmt(val: Any, digits: int = 2) -> str:
         return f"{f:.{digits}f}"
     except (TypeError, ValueError):
         return "-"
+
+
+def _focus_ratio_from_border_pct(bord_pct: float, uniform_bord_pct: float) -> float:
+    """Convert raw border % and uniform area border % into area-normalized Focus Ratio C/B."""
+    if not (np.isfinite(bord_pct) and np.isfinite(uniform_bord_pct)):
+        return float("nan")
+    b = float(np.clip(bord_pct, 0.0, 100.0)) / 100.0
+    u = float(np.clip(uniform_bord_pct, 1e-4, 99.9999)) / 100.0
+    c_density = (1.0 - b) / max(1.0 - u, 1e-9)
+    b_density = b / max(u, 1e-9)
+    if b_density <= 1e-12:
+        return float("inf") if c_density > 0.0 else 1.0
+    return float(c_density / b_density)
 
 
 def _select_best_knn_classifier(df: pd.DataFrame) -> str | None:
@@ -261,15 +384,36 @@ def load_all_project_results(
         _read_concat_csvs(step03_results_dir, "gend_degradation_robustness.csv"),
         ["backbone", "ablation", "protocol", "fold_name", "degradation"],
     )
+    s3_train_summaries: dict[tuple[str, str, str, str], dict[str, Any]] = {}
+    for pay in _read_json_map_by_filename(step03_results_dir, "train_summary.json"):
+        key = (
+            str(pay.get("backbone", "")),
+            str(pay.get("ablation", "full_gend")),
+            str(pay.get("protocol", "")),
+            str(pay.get("fold_name", "")),
+        )
+        s3_train_summaries[key] = pay
 
     ens_test = _dedup_latest(
         _read_concat_csvs(ensemble_dir, "ensemble_test_results.csv"),
+        ["model_name", "backbone", "ablation", "protocol", "fold_name", "test_attack", "degradation"],
+    )
+    ens_per_gen = _dedup_latest(
+        _read_concat_csvs(ensemble_dir, "ensemble_per_generator_results.csv"),
         ["model_name", "backbone", "ablation", "protocol", "fold_name", "test_attack", "degradation"],
     )
     ens_deg = _dedup_latest(
         _read_concat_csvs(ensemble_dir, "ensemble_degradation_robustness.csv"),
         ["model_name", "backbone", "ablation", "protocol", "fold_name", "degradation"],
     )
+    ens_summary: dict[str, Any] = {}
+    if ensemble_dir is not None:
+        es_p = Path(ensemble_dir) / "ensemble_summary.json"
+        if es_p.is_file():
+            try:
+                ens_summary = json.loads(es_p.read_text(encoding="utf-8"))
+            except Exception:
+                ens_summary = {}
 
     cam_evo = _read_concat_csvs(patch_cam_dir, "patch_cam_layer_evolution.csv")
     cam_sum = _read_concat_csvs(patch_cam_dir, "patch_cam_summary.csv")
@@ -291,8 +435,11 @@ def load_all_project_results(
         "step02_degradation": s2_deg,
         "step03_test": s3_test,
         "step03_degradation": s3_deg,
+        "step03_train_summaries": s3_train_summaries,
         "ensemble_test": ens_test,
+        "ensemble_per_generator": ens_per_gen,
         "ensemble_degradation": ens_deg,
+        "ensemble_summary": ens_summary,
         "patch_cam_evolution": cam_evo,
         "patch_cam_summary": cam_sum,
         "paired_comparison": paired_comp,
@@ -301,20 +448,61 @@ def load_all_project_results(
 
 
 # ==============================================================================
-# 3. Table Builders (Master Scoreboard, BIOSIG 2026 Comparison, Degradations)
+# 3. Table Builders (Master Scoreboard, Tiered BIOSIG 2026 Comparison, Degradations)
 # ==============================================================================
+
+
+def _describe_step03_context(
+    train_summaries: dict[tuple[str, str, str, str], dict[str, Any]],
+    backbone: str,
+    ablation: str,
+    protocol: str,
+    fold_name: str | None = None,
+) -> tuple[str, str]:
+    """Return ``(preprocessing_note, training_note)`` from Step 3 ``train_summary.json`` if present."""
+    if fold_name is not None:
+        pay = train_summaries.get((backbone, ablation, protocol, fold_name))
+        if pay is None:
+            return "face_crop 1.3x + aug", ""
+        fc = bool(pay.get("face_crop", True))
+        margin = float(pay.get("crop_margin", 1.3))
+        pre = f"face_crop {margin:.1f}x + aug" if fc else "raw 256 + aug"
+        ls_init = pay.get("logit_scale_init")
+        ls_val = pay.get("logit_scale")
+        ls_txt = f"scale={float(ls_val):.1f}" if ls_val is not None else (f"scale_init={float(ls_init):.0f}" if ls_init else "scale=1.0 fixed")
+        n_tr = pay.get("n_train")
+        steps = pay.get("global_step")
+        bits = [ls_txt]
+        if n_tr is not None:
+            bits.append(f"n_tr={int(n_tr)}")
+        if steps is not None:
+            bits.append(f"steps={int(steps)}")
+        return pre, ", ".join(bits)
+
+    matched = [
+        v for (bb, abl, pr, _), v in train_summaries.items()
+        if bb == backbone and abl == ablation and pr == protocol
+    ]
+    if not matched:
+        return "face_crop 1.3x + aug", ""
+    all_fc = all(bool(m.get("face_crop", True)) for m in matched)
+    pre = "face_crop 1.3x + aug" if all_fc else "mixed preproc"
+    scales = sorted({f"{float(m.get('logit_scale_init', 1.0)):.0f}" for m in matched})
+    note = f"logit_scale_init={'/'.join(scales)}" if len(scales) > 1 else f"logit_scale_init={scales[0]}"
+    return pre, note
 
 
 def build_master_scoreboard_df(
     data: dict[str, Any],
     paper_ref: dict[str, Any],
 ) -> pd.DataFrame:
-    """Build unified Step 2 -> Step 3 -> Step 4 master scoreboard across all protocols."""
+    """Build unified Step 2 -> Step 3 -> Step 4 master scoreboard with transparent context."""
     effort_mean = float(
         paper_ref.get("sota_per_generator_eer_pct", {})
         .get("effort_icml2025", {})
         .get("mean", 5.03)
     )
+    train_summaries = data.get("step03_train_summaries", {})
     rows: list[dict[str, Any]] = []
 
     def _append_summary(
@@ -324,10 +512,13 @@ def build_master_scoreboard_df(
         protocol: str,
         fold_scope: str,
         df_slice: pd.DataFrame,
+        preprocessing: str = "",
+        notes: str = "",
     ) -> None:
         if df_slice.empty:
             return
         eer_m = _safe_mean(df_slice, "D_EER_pct")
+        n_tot = _safe_sum_int(df_slice, "n_test")
         rows.append(
             {
                 "stage": stage,
@@ -335,7 +526,9 @@ def build_master_scoreboard_df(
                 "backbone": backbone,
                 "protocol": protocol,
                 "fold_scope": fold_scope,
+                "preprocessing": preprocessing,
                 "n_eval_rows": int(len(df_slice)),
+                "n_test_total": n_tot if n_tot is not None else float("nan"),
                 "AUROC_mean": _safe_mean(df_slice, "AUROC"),
                 "AUROC_std": _safe_std(df_slice, "AUROC"),
                 "AP_mean": _safe_mean(df_slice, "AP"),
@@ -343,7 +536,9 @@ def build_master_scoreboard_df(
                 "Err_pct_mean": _safe_mean(df_slice, "Err_pct"),
                 "FPR_pct_mean": _safe_mean(df_slice, "FPR_pct"),
                 "FNR_pct_mean": _safe_mean(df_slice, "FNR_pct"),
+                "val_D_EER_pct_mean": _safe_mean(df_slice, "val_D_EER_pct"),
                 "delta_D_EER_vs_effort_pct": (eer_m - effort_mean) if np.isfinite(eer_m) else float("nan"),
+                "notes": notes,
             }
         )
 
@@ -358,7 +553,27 @@ def build_master_scoreboard_df(
             continue
         for bb, grp in df_p.groupby("backbone", sort=True):
             lp_df = grp[grp["classifier"].astype(str) == "linear_probe"]
-            _append_summary("Step 2 Ojha", "Setup 1: Ojha LP", str(bb), proto_key, "all_unseen_folds", lp_df)
+            _append_summary(
+                "Step 2 Ojha",
+                "Setup 1: Ojha LP",
+                str(bb),
+                proto_key,
+                "all_unseen_folds",
+                lp_df,
+                preprocessing="raw 256 (no aug)",
+                notes="frozen feat + L2 LR",
+            )
+            if proto_key == "cross_family" and "fold_name" in lp_df.columns:
+                for fld, f_grp in lp_df.groupby("fold_name", sort=True):
+                    _append_summary(
+                        "Step 2 Ojha (Fold)",
+                        "Setup 1: Ojha LP",
+                        str(bb),
+                        proto_key,
+                        str(fld),
+                        f_grp,
+                        preprocessing="raw 256 (no aug)",
+                    )
             best_knn = _select_best_knn_classifier(grp)
             if best_knn:
                 knn_df = grp[grp["classifier"].astype(str) == best_knn]
@@ -369,17 +584,39 @@ def build_master_scoreboard_df(
                     proto_key,
                     "all_unseen_folds",
                     knn_df,
+                    preprocessing="raw 256 (no aug)",
+                    notes="frozen feat + cosine k-NN",
                 )
 
-    # 2) Step 3 GenD Models (overall per protocol + individual cross_family folds for clarity!)
+    # 2) Step 3 GenD Models (overall per protocol + individual cross_family folds)
     s3_unseen = _filter_unseen(data["step03_test"])
     if not s3_unseen.empty:
         for (proto, bb, abl), grp in s3_unseen.groupby(["protocol", "backbone", "ablation"], sort=True):
             setup_lbl = str(grp["setup"].iloc[0]) if "setup" in grp.columns else f"Step 3 GenD ({abl})"
-            _append_summary("Step 3 GenD", setup_lbl, str(bb), str(proto), "all_unseen_folds", grp)
+            pre_all, note_all = _describe_step03_context(train_summaries, str(bb), str(abl), str(proto), None)
+            _append_summary(
+                "Step 3 GenD",
+                setup_lbl,
+                str(bb),
+                str(proto),
+                "all_unseen_folds",
+                grp,
+                preprocessing=pre_all,
+                notes=note_all,
+            )
             if str(proto) == "cross_family":
                 for fld, f_grp in grp.groupby("fold_name", sort=True):
-                    _append_summary("Step 3 GenD (Fold)", setup_lbl, str(bb), str(proto), str(fld), f_grp)
+                    pre_f, note_f = _describe_step03_context(train_summaries, str(bb), str(abl), str(proto), str(fld))
+                    _append_summary(
+                        "Step 3 GenD (Fold)",
+                        setup_lbl,
+                        str(bb),
+                        str(proto),
+                        str(fld),
+                        f_grp,
+                        preprocessing=pre_f,
+                        notes=note_f,
+                    )
 
     # 3) Step 4 GenD Probability Ensembles (50/50 & Val-Tuned)
     ens_unseen = _filter_unseen(data["ensemble_test"])
@@ -387,10 +624,35 @@ def build_master_scoreboard_df(
         ens_only = ens_unseen[ens_unseen["model_name"].astype(str).str.startswith("gend_ensemble")]
         for (proto, bb, mname), grp in ens_only.groupby(["protocol", "backbone", "model_name"], sort=True):
             setup_lbl = str(grp["setup"].iloc[0]) if "setup" in grp.columns else str(mname)
-            _append_summary("Step 4 Ensemble", setup_lbl, str(bb), str(proto), "all_unseen_folds", grp)
+            w_desc = ""
+            if "weight_a" in grp.columns and "weight_b" in grp.columns:
+                w_pairs = sorted({f"{float(r.weight_a):.2f}/{float(r.weight_b):.2f}" for r in grp.itertuples(index=False)})
+                w_desc = "w=" + ",".join(w_pairs)
+            _append_summary(
+                "Step 4 Ensemble",
+                setup_lbl,
+                str(bb),
+                str(proto),
+                "all_unseen_folds",
+                grp,
+                preprocessing="face_crop 1.3x + aug",
+                notes=w_desc,
+            )
             if str(proto) == "cross_family":
                 for fld, f_grp in grp.groupby("fold_name", sort=True):
-                    _append_summary("Step 4 Ensemble (Fold)", setup_lbl, str(bb), str(proto), str(fld), f_grp)
+                    w_f = ""
+                    if "weight_a" in f_grp.columns and "weight_b" in f_grp.columns:
+                        w_f = f"w={float(f_grp['weight_a'].iloc[0]):.2f}/{float(f_grp['weight_b'].iloc[0]):.2f}"
+                    _append_summary(
+                        "Step 4 Ensemble (Fold)",
+                        setup_lbl,
+                        str(bb),
+                        str(proto),
+                        str(fld),
+                        f_grp,
+                        preprocessing="face_crop 1.3x + aug",
+                        notes=w_f,
+                    )
 
     cols = [
         "stage",
@@ -398,7 +660,9 @@ def build_master_scoreboard_df(
         "backbone",
         "protocol",
         "fold_scope",
+        "preprocessing",
         "n_eval_rows",
+        "n_test_total",
         "AUROC_mean",
         "AUROC_std",
         "AP_mean",
@@ -406,7 +670,9 @@ def build_master_scoreboard_df(
         "Err_pct_mean",
         "FPR_pct_mean",
         "FNR_pct_mean",
+        "val_D_EER_pct_mean",
         "delta_D_EER_vs_effort_pct",
+        "notes",
     ]
     return pd.DataFrame(rows, columns=cols)
 
@@ -415,13 +681,14 @@ def build_hqreenact_paper_comparison_df(
     data: dict[str, Any],
     paper_ref: dict[str, Any],
 ) -> pd.DataFrame:
-    """Build direct D-EER (%) comparison against verbatim BIOSIG 2026 HQReenact paper tables."""
+    """Build 5-tier regime-matched D-EER (%) comparison against verbatim BIOSIG 2026 paper tables."""
     rows: list[dict[str, Any]] = []
     effort_dict = paper_ref.get("sota_per_generator_eer_pct", {}).get("effort_icml2025", {})
     deit_dict = paper_ref.get("sota_per_generator_eer_pct", {}).get("deitfake_2026", {})
     effort_mean = float(effort_dict.get("mean", 5.03))
 
     def _add_overall(
+        tier_rank: int,
         source: str,
         method: str,
         backbone: str,
@@ -430,10 +697,13 @@ def build_hqreenact_paper_comparison_df(
         eer_pct: float,
         auroc: float = float("nan"),
         fnr_pct: float = float("nan"),
+        err_pct: float = float("nan"),
     ) -> None:
         rows.append(
             {
                 "comparison_scope": "overall",
+                "tier_rank": int(tier_rank),
+                "difficulty_tier": TIER_LABELS[int(tier_rank)],
                 "generator": "ALL_MEAN",
                 "source": source,
                 "method": method,
@@ -441,40 +711,60 @@ def build_hqreenact_paper_comparison_df(
                 "eval_regime": eval_regime,
                 "resolution_protocol": resolution_protocol,
                 "D_EER_pct": float(eer_pct),
+                "Err_pct": float(err_pct),
                 "AUROC": float(auroc),
                 "FNR_pct": float(fnr_pct),
                 "delta_D_EER_vs_effort_pct": float(eer_pct) - effort_mean if np.isfinite(eer_pct) else float("nan"),
             }
         )
 
-    # --- A. Verbatim BIOSIG 2026 Overall Benchmarks ---
+    # ------------------------------------------------------------------
+    # TIER 1: Intra-Dataset (Seen Generators) — Paper Exp 2 vs Step 2 In-Domain Diagonal
+    # ------------------------------------------------------------------
     intra = paper_ref.get("intra_dataset_exp2", {})
     if intra:
-        _add_overall("BIOSIG 2026 Paper (Tab. 2 Exp 2)", "OpenCLIP + RF (1000T)", "OpenCLIP", "Intra-dataset (all 6 seen)", "GPEN1024-upscaled", intra.get("openclip_rf_1000t", 1.39))
-        _add_overall("BIOSIG 2026 Paper (Tab. 2 Exp 2)", "OpenCLIP + SVC", "OpenCLIP", "Intra-dataset (all 6 seen)", "GPEN1024-upscaled", intra.get("openclip_svc", 0.19))
-        _add_overall("BIOSIG 2026 Paper (Tab. 3 Exp 2)", "DINOv2 + RF (1000T)", "DINOv2", "Intra-dataset (all 6 seen)", "GPEN1024-upscaled", intra.get("dinov2_rf_1000t", 0.77))
-        _add_overall("BIOSIG 2026 Paper (Tab. 3 Exp 2)", "DINOv2 + SVC", "DINOv2", "Intra-dataset (all 6 seen)", "GPEN1024-upscaled", intra.get("dinov2_svc", 0.03))
+        _add_overall(1, "BIOSIG 2026 Paper (Tab. 2 Exp 2)", "OpenCLIP + RF (1000T)", "OpenCLIP", "Intra-dataset (all 6 seen)", "GPEN1024-upscaled", intra.get("openclip_rf_1000t", 1.39))
+        _add_overall(1, "BIOSIG 2026 Paper (Tab. 2 Exp 2)", "OpenCLIP + SVC", "OpenCLIP", "Intra-dataset (all 6 seen)", "GPEN1024-upscaled", intra.get("openclip_svc", 0.19))
+        _add_overall(1, "BIOSIG 2026 Paper (Tab. 3 Exp 2)", "DINOv2 + RF (1000T)", "DINOv2", "Intra-dataset (all 6 seen)", "GPEN1024-upscaled", intra.get("dinov2_rf_1000t", 0.77))
+        _add_overall(1, "BIOSIG 2026 Paper (Tab. 3 Exp 2)", "DINOv2 + SVC", "DINOv2", "Intra-dataset (all 6 seen)", "GPEN1024-upscaled", intra.get("dinov2_svc", 0.03))
 
-    cross_ds = paper_ref.get("cross_dataset_to_hqreenact", {})
-    df40 = cross_ds.get("df40_to_hqreenact", {})
-    dff = cross_ds.get("dff_to_hqreenact", {})
-    both = cross_ds.get("df40_dff_to_hqreenact", {})
-    if df40:
-        _add_overall("BIOSIG 2026 Paper (Tab. 2 Exp 5)", "DF40 -> HQReenact OpenCLIP + SVC", "OpenCLIP", "Cross-dataset external", "GPEN1024-upscaled", df40.get("openclip_svc", 4.60))
-        _add_overall("BIOSIG 2026 Paper (Tab. 3 Exp 5)", "DF40 -> HQReenact DINOv2 + SVC", "DINOv2", "Cross-dataset external", "GPEN1024-upscaled", df40.get("dinov2_svc", 22.73))
-    if dff:
-        _add_overall("BIOSIG 2026 Paper (Tab. 2 Exp 7)", "DFF -> HQReenact OpenCLIP + SVC", "OpenCLIP", "Cross-dataset external", "GPEN1024-upscaled", dff.get("openclip_svc", 14.09))
-        _add_overall("BIOSIG 2026 Paper (Tab. 3 Exp 7)", "DFF -> HQReenact DINOv2 + SVC", "DINOv2", "Cross-dataset external", "GPEN1024-upscaled", dff.get("dinov2_svc", 45.17))
-    if both:
-        _add_overall("BIOSIG 2026 Paper (Tab. 2 Exp 10)", "DF40+DFF -> HQReenact OpenCLIP + SVC", "OpenCLIP", "Cross-dataset external", "GPEN1024-upscaled", both.get("openclip_svc", 6.53))
-        _add_overall("BIOSIG 2026 Paper (Tab. 3 Exp 10)", "DF40+DFF -> HQReenact DINOv2 + SVC", "DINOv2", "Cross-dataset external", "GPEN1024-upscaled", both.get("dinov2_svc", 29.73))
+    # Closest project match to Exp 2: Step 2 1->5 In-Domain Diagonal (is_unseen == False, train == test)
+    s2_in_dom = _filter_in_domain(data["step02_one_to_five"])
+    if not s2_in_dom.empty:
+        for bb, grp in s2_in_dom.groupby("backbone", sort=True):
+            lp = grp[grp["classifier"].astype(str) == "linear_probe"]
+            if not lp.empty:
+                _add_overall(
+                    1,
+                    "Ours (Step 2 In-Domain Diag)",
+                    "Ojha Linear Probe (train==test, 6 gens)",
+                    str(bb),
+                    "Intra-dataset seen-gen (closest to Exp 2)",
+                    "not_upscaled 256x256 (0-leak)",
+                    _safe_mean(lp, "D_EER_pct"),
+                    _safe_mean(lp, "AUROC"),
+                    _safe_mean(lp, "FNR_pct"),
+                    _safe_mean(lp, "Err_pct"),
+                )
+            bk = _select_best_knn_classifier(grp)
+            if bk:
+                knn = grp[grp["classifier"].astype(str) == bk]
+                _add_overall(
+                    1,
+                    "Ours (Step 2 In-Domain Diag)",
+                    f"Ojha {bk} (train==test, 6 gens)",
+                    str(bb),
+                    "Intra-dataset seen-gen (closest to Exp 2)",
+                    "not_upscaled 256x256 (0-leak)",
+                    _safe_mean(knn, "D_EER_pct"),
+                    _safe_mean(knn, "AUROC"),
+                    _safe_mean(knn, "FNR_pct"),
+                    _safe_mean(knn, "Err_pct"),
+                )
 
-    if effort_dict:
-        _add_overall("BIOSIG 2026 Paper (Fig. 4 SOTA)", "Effort (ICML 2025)", "CLIP-SVD", "Zero-shot SOTA (6-gen mean)", "GPEN1024-upscaled", effort_dict.get("mean", 5.03))
-    if deit_dict:
-        _add_overall("BIOSIG 2026 Paper (Fig. 5 SOTA)", "DeiTFake (2026)", "DeiT", "Zero-shot SOTA (6-gen mean)", "GPEN1024-upscaled", deit_dict.get("mean", 40.85))
-
-    # --- B. Our Models (Overall Unseen Cross-Generator Mean) ---
+    # ------------------------------------------------------------------
+    # TIER 2: Unseen Generator Intra-HQReenact (Clean 256x256, 0-Leakage)
+    # ------------------------------------------------------------------
     for proto_label, df_key in [
         ("Nested LOAO (Unseen 4->1->1)", "step02_nested_loao"),
         ("One-to-Five (Unseen 1->5)", "step02_one_to_five"),
@@ -487,27 +777,31 @@ def build_hqreenact_paper_comparison_df(
             lp = grp[grp["classifier"].astype(str) == "linear_probe"]
             if not lp.empty:
                 _add_overall(
+                    2,
                     "Ours (Step 2 Ojha)",
                     "Ojha Linear Probe",
                     str(bb),
                     proto_label,
-                    "not_upscaled 256x256 (0-leak)",
+                    "not_upscaled 256x256 (raw, 0-leak)",
                     _safe_mean(lp, "D_EER_pct"),
                     _safe_mean(lp, "AUROC"),
                     _safe_mean(lp, "FNR_pct"),
+                    _safe_mean(lp, "Err_pct"),
                 )
             bk = _select_best_knn_classifier(grp)
             if bk:
                 knn = grp[grp["classifier"].astype(str) == bk]
                 _add_overall(
+                    2,
                     "Ours (Step 2 Ojha)",
                     f"Ojha {bk}",
                     str(bb),
                     proto_label,
-                    "not_upscaled 256x256 (0-leak)",
+                    "not_upscaled 256x256 (raw, 0-leak)",
                     _safe_mean(knn, "D_EER_pct"),
                     _safe_mean(knn, "AUROC"),
                     _safe_mean(knn, "FNR_pct"),
+                    _safe_mean(knn, "Err_pct"),
                 )
 
     s3_unseen = _filter_unseen(data["step03_test"])
@@ -515,14 +809,16 @@ def build_hqreenact_paper_comparison_df(
         for (proto, bb, abl), grp in s3_unseen.groupby(["protocol", "backbone", "ablation"], sort=True):
             setup = str(grp["setup"].iloc[0]) if "setup" in grp.columns else f"GenD ({abl})"
             _add_overall(
+                2,
                 "Ours (Step 3 GenD)",
                 setup,
                 str(bb),
                 f"{proto} (Unseen Mean)",
-                "not_upscaled 256x256 (0-leak)",
+                "not_upscaled 256x256 (face_crop 1.3x + aug)",
                 _safe_mean(grp, "D_EER_pct"),
                 _safe_mean(grp, "AUROC"),
                 _safe_mean(grp, "FNR_pct"),
+                _safe_mean(grp, "Err_pct"),
             )
 
     ens_unseen = _filter_unseen(data["ensemble_test"])
@@ -531,18 +827,144 @@ def build_hqreenact_paper_comparison_df(
         for (proto, bb, mname), grp in ens_only.groupby(["protocol", "backbone", "model_name"], sort=True):
             setup = str(grp["setup"].iloc[0]) if "setup" in grp.columns else str(mname)
             _add_overall(
+                2,
                 "Ours (Step 4 Ensemble)",
                 setup,
                 str(bb),
                 f"{proto} (Unseen Mean)",
-                "not_upscaled 256x256 (0-leak)",
+                "not_upscaled 256x256 (face_crop 1.3x + aug)",
                 _safe_mean(grp, "D_EER_pct"),
                 _safe_mean(grp, "AUROC"),
                 _safe_mean(grp, "FNR_pct"),
+                _safe_mean(grp, "Err_pct"),
             )
 
-    # --- C. Per-Generator 6-Attack D-EER (%) Comparison vs Effort & DeiTFake ---
+    # ------------------------------------------------------------------
+    # TIER 3: Degraded Unseen Generators (JPEG q40 & Blur σ=2 on cross_family)
+    # ------------------------------------------------------------------
+    for stress_deg, stress_lbl in (("jpeg_q40", "JPEG q40"), ("blur_sigma_2", "Blur σ=2")):
+        s2_d = data["step02_degradation"]
+        if not s2_d.empty and {"protocol", "classifier", "degradation"}.issubset(s2_d.columns):
+            sub_s2 = s2_d[
+                (s2_d["protocol"].astype(str) == "cross_family")
+                & (s2_d["classifier"].astype(str) == "linear_probe")
+                & (s2_d["degradation"].astype(str) == stress_deg)
+            ]
+            for bb, grp in sub_s2.groupby("backbone", sort=True):
+                _add_overall(
+                    3,
+                    f"Ours (Step 2 @ {stress_lbl})",
+                    f"Ojha LP ({stress_lbl})",
+                    str(bb),
+                    f"cross_family + {stress_lbl} (frozen thr)",
+                    "not_upscaled 256x256 (raw, 0-leak)",
+                    _safe_mean(grp, "D_EER_pct"),
+                    _safe_mean(grp, "AUROC"),
+                    _safe_mean(grp, "FNR_pct"),
+                    _safe_mean(grp, "Err_pct"),
+                )
+
+        s3_d = data["step03_degradation"]
+        if not s3_d.empty and {"protocol", "degradation"}.issubset(s3_d.columns):
+            sub_s3 = s3_d[
+                (s3_d["protocol"].astype(str) == "cross_family")
+                & (s3_d["degradation"].astype(str) == stress_deg)
+            ]
+            for (bb, abl), grp in sub_s3.groupby(["backbone", "ablation"], sort=True):
+                setup = str(grp["setup"].iloc[0]) if "setup" in grp.columns else f"GenD ({abl})"
+                _add_overall(
+                    3,
+                    f"Ours (Step 3 @ {stress_lbl})",
+                    f"{setup} ({stress_lbl})",
+                    str(bb),
+                    f"cross_family + {stress_lbl} (frozen thr)",
+                    "not_upscaled 256x256 (face_crop 1.3x + aug)",
+                    _safe_mean(grp, "D_EER_pct"),
+                    _safe_mean(grp, "AUROC"),
+                    _safe_mean(grp, "FNR_pct"),
+                    _safe_mean(grp, "Err_pct"),
+                )
+
+        ens_d = data["ensemble_degradation"]
+        if not ens_d.empty and {"protocol", "model_name", "degradation"}.issubset(ens_d.columns):
+            sub_e = ens_d[
+                (ens_d["protocol"].astype(str) == "cross_family")
+                & (ens_d["model_name"].astype(str) == "gend_ensemble_50_50")
+                & (ens_d["degradation"].astype(str) == stress_deg)
+            ]
+            if not sub_e.empty:
+                bb = str(sub_e["backbone"].iloc[0])
+                _add_overall(
+                    3,
+                    f"Ours (Step 4 @ {stress_lbl})",
+                    f"GenD Ensemble 50/50 ({stress_lbl})",
+                    bb,
+                    f"cross_family + {stress_lbl} (frozen thr)",
+                    "not_upscaled 256x256 (face_crop 1.3x + aug)",
+                    _safe_mean(sub_e, "D_EER_pct"),
+                    _safe_mean(sub_e, "AUROC"),
+                    _safe_mean(sub_e, "FNR_pct"),
+                    _safe_mean(sub_e, "Err_pct"),
+                )
+
+    # ------------------------------------------------------------------
+    # TIER 4: External Cross-Dataset INTO HQReenact & Zero-Shot SOTA (Paper)
+    # ------------------------------------------------------------------
+    cross_ds = paper_ref.get("cross_dataset_to_hqreenact", {})
+    df40 = cross_ds.get("df40_to_hqreenact", {})
+    dff = cross_ds.get("dff_to_hqreenact", {})
+    both = cross_ds.get("df40_dff_to_hqreenact", {})
+    if df40:
+        _add_overall(4, "BIOSIG 2026 Paper (Tab. 2 Exp 5)", "DF40 -> HQReenact OpenCLIP + RF (1000T)", "OpenCLIP", "Cross-dataset external -> HQ", "GPEN1024-upscaled", df40.get("openclip_rf_1000t", 11.31))
+        _add_overall(4, "BIOSIG 2026 Paper (Tab. 2 Exp 5)", "DF40 -> HQReenact OpenCLIP + SVC", "OpenCLIP", "Cross-dataset external -> HQ", "GPEN1024-upscaled", df40.get("openclip_svc", 4.60))
+        _add_overall(4, "BIOSIG 2026 Paper (Tab. 3 Exp 5)", "DF40 -> HQReenact DINOv2 + RF (1000T)", "DINOv2", "Cross-dataset external -> HQ", "GPEN1024-upscaled", df40.get("dinov2_rf_1000t", 25.48))
+        _add_overall(4, "BIOSIG 2026 Paper (Tab. 3 Exp 5)", "DF40 -> HQReenact DINOv2 + SVC", "DINOv2", "Cross-dataset external -> HQ", "GPEN1024-upscaled", df40.get("dinov2_svc", 22.73))
+    if dff:
+        _add_overall(4, "BIOSIG 2026 Paper (Tab. 2 Exp 7)", "DFF -> HQReenact OpenCLIP + RF (1000T)", "OpenCLIP", "Cross-dataset external -> HQ", "GPEN1024-upscaled", dff.get("openclip_rf_1000t", 12.78))
+        _add_overall(4, "BIOSIG 2026 Paper (Tab. 2 Exp 7)", "DFF -> HQReenact OpenCLIP + SVC", "OpenCLIP", "Cross-dataset external -> HQ", "GPEN1024-upscaled", dff.get("openclip_svc", 14.09))
+        _add_overall(4, "BIOSIG 2026 Paper (Tab. 3 Exp 7)", "DFF -> HQReenact DINOv2 + RF (1000T)", "DINOv2", "Cross-dataset external -> HQ", "GPEN1024-upscaled", dff.get("dinov2_rf_1000t", 35.09))
+        _add_overall(4, "BIOSIG 2026 Paper (Tab. 3 Exp 7)", "DFF -> HQReenact DINOv2 + SVC", "DINOv2", "Cross-dataset external -> HQ", "GPEN1024-upscaled", dff.get("dinov2_svc", 45.17))
+    if both:
+        _add_overall(4, "BIOSIG 2026 Paper (Tab. 2 Exp 10)", "DF40+DFF -> HQReenact OpenCLIP + RF (1000T)", "OpenCLIP", "Cross-dataset external -> HQ", "GPEN1024-upscaled", both.get("openclip_rf_1000t", 10.47))
+        _add_overall(4, "BIOSIG 2026 Paper (Tab. 2 Exp 10)", "DF40+DFF -> HQReenact OpenCLIP + SVC", "OpenCLIP", "Cross-dataset external -> HQ", "GPEN1024-upscaled", both.get("openclip_svc", 6.53))
+        _add_overall(4, "BIOSIG 2026 Paper (Tab. 3 Exp 10)", "DF40+DFF -> HQReenact DINOv2 + RF (1000T)", "DINOv2", "Cross-dataset external -> HQ", "GPEN1024-upscaled", both.get("dinov2_rf_1000t", 28.24))
+        _add_overall(4, "BIOSIG 2026 Paper (Tab. 3 Exp 10)", "DF40+DFF -> HQReenact DINOv2 + SVC", "DINOv2", "Cross-dataset external -> HQ", "GPEN1024-upscaled", both.get("dinov2_svc", 29.73))
+
+    if effort_dict:
+        _add_overall(4, "BIOSIG 2026 Paper (Fig. 4 SOTA)", "Effort (ICML 2025)", "CLIP-SVD", "Zero-shot SOTA (no HQ training)", "GPEN1024-upscaled", effort_dict.get("mean", 5.03))
+    if deit_dict:
+        _add_overall(4, "BIOSIG 2026 Paper (Fig. 5 SOTA)", "DeiTFake (2026)", "DeiT", "Zero-shot SOTA (no HQ training)", "GPEN1024-upscaled", deit_dict.get("mean", 40.85))
+
+    # ------------------------------------------------------------------
+    # TIER 5: External Cross-Dataset OUT OF HQReenact (Paper Exp 8, 9, 11, 12)
+    # ------------------------------------------------------------------
+    from_hq = paper_ref.get("cross_dataset_from_hqreenact", {})
+    exp8 = from_hq.get("hqreenact_to_dff_exp8", {})
+    exp9 = from_hq.get("hqreenact_to_df40_exp9", {})
+    exp11 = from_hq.get("df40_hqreenact_to_dff_exp11", {})
+    exp12 = from_hq.get("dff_hqreenact_to_df40_exp12", {})
+    if exp8:
+        _add_overall(5, "BIOSIG 2026 Paper (Tab. 2 Exp 8)", "HQReenact -> DFF OpenCLIP + RF (1000T)", "OpenCLIP", "Cross-dataset HQ -> external DFF", "GPEN1024 -> DFF", exp8.get("openclip_rf_1000t", 33.63))
+        _add_overall(5, "BIOSIG 2026 Paper (Tab. 2 Exp 8)", "HQReenact -> DFF OpenCLIP + SVC", "OpenCLIP", "Cross-dataset HQ -> external DFF", "GPEN1024 -> DFF", exp8.get("openclip_svc", 40.20))
+        _add_overall(5, "BIOSIG 2026 Paper (Tab. 3 Exp 8)", "HQReenact -> DFF DINOv2 + RF (1000T)", "DINOv2", "Cross-dataset HQ -> external DFF", "GPEN1024 -> DFF", exp8.get("dinov2_rf_1000t", 48.64))
+        _add_overall(5, "BIOSIG 2026 Paper (Tab. 3 Exp 8)", "HQReenact -> DFF DINOv2 + SVC", "DINOv2", "Cross-dataset HQ -> external DFF", "GPEN1024 -> DFF", exp8.get("dinov2_svc", 48.19))
+    if exp9:
+        _add_overall(5, "BIOSIG 2026 Paper (Tab. 2 Exp 9)", "HQReenact -> DF40 OpenCLIP + RF (1000T)", "OpenCLIP", "Cross-dataset HQ -> external DF40", "GPEN1024 -> DF40", exp9.get("openclip_rf_1000t", 29.14))
+        _add_overall(5, "BIOSIG 2026 Paper (Tab. 2 Exp 9)", "HQReenact -> DF40 OpenCLIP + SVC", "OpenCLIP", "Cross-dataset HQ -> external DF40", "GPEN1024 -> DF40", exp9.get("openclip_svc", 29.08))
+        _add_overall(5, "BIOSIG 2026 Paper (Tab. 3 Exp 9)", "HQReenact -> DF40 DINOv2 + RF (1000T)", "DINOv2", "Cross-dataset HQ -> external DF40", "GPEN1024 -> DF40", exp9.get("dinov2_rf_1000t", 38.28))
+        _add_overall(5, "BIOSIG 2026 Paper (Tab. 3 Exp 9)", "HQReenact -> DF40 DINOv2 + SVC", "DINOv2", "Cross-dataset HQ -> external DF40", "GPEN1024 -> DF40", exp9.get("dinov2_svc", 38.78))
+    if exp11:
+        _add_overall(5, "BIOSIG 2026 Paper (Tab. 2 Exp 11)", "DF40+HQ -> DFF OpenCLIP + SVC", "OpenCLIP", "Cross-dataset joint -> DFF", "GPEN1024+DF40 -> DFF", exp11.get("openclip_svc", 28.89))
+        _add_overall(5, "BIOSIG 2026 Paper (Tab. 3 Exp 11)", "DF40+HQ -> DFF DINOv2 + SVC", "DINOv2", "Cross-dataset joint -> DFF", "GPEN1024+DF40 -> DFF", exp11.get("dinov2_svc", 41.10))
+    if exp12:
+        _add_overall(5, "BIOSIG 2026 Paper (Tab. 2 Exp 12)", "DFF+HQ -> DF40 OpenCLIP + SVC", "OpenCLIP", "Cross-dataset joint -> DF40", "GPEN1024+DFF -> DF40", exp12.get("openclip_svc", 28.37))
+        _add_overall(5, "BIOSIG 2026 Paper (Tab. 3 Exp 12)", "DFF+HQ -> DF40 DINOv2 + SVC", "DINOv2", "Cross-dataset joint -> DF40", "GPEN1024+DFF -> DF40", exp12.get("dinov2_svc", 30.49))
+
+    # ------------------------------------------------------------------
+    # PER-GENERATOR 6-ATTACK D-EER (%) COMPARISON
+    # ------------------------------------------------------------------
     def _add_per_gen(
+        tier_rank: int,
         generator: str,
         source: str,
         method: str,
@@ -552,11 +974,14 @@ def build_hqreenact_paper_comparison_df(
         eer_pct: float,
         auroc: float = float("nan"),
         fnr_pct: float = float("nan"),
+        err_pct: float = float("nan"),
     ) -> None:
         ref_eff = float(effort_dict.get(generator, effort_mean))
         rows.append(
             {
                 "comparison_scope": "per_generator",
+                "tier_rank": int(tier_rank),
+                "difficulty_tier": TIER_LABELS[int(tier_rank)],
                 "generator": generator,
                 "source": source,
                 "method": method,
@@ -564,6 +989,7 @@ def build_hqreenact_paper_comparison_df(
                 "eval_regime": eval_regime,
                 "resolution_protocol": resolution_protocol,
                 "D_EER_pct": float(eer_pct),
+                "Err_pct": float(err_pct),
                 "AUROC": float(auroc),
                 "FNR_pct": float(fnr_pct),
                 "delta_D_EER_vs_effort_pct": float(eer_pct) - ref_eff if np.isfinite(eer_pct) else float("nan"),
@@ -572,9 +998,9 @@ def build_hqreenact_paper_comparison_df(
 
     for gen in CANONICAL_GENERATORS:
         if gen in effort_dict:
-            _add_per_gen(gen, "BIOSIG 2026 Paper (Fig. 4)", "Effort (ICML 2025)", "CLIP-SVD", "Zero-shot SOTA", "GPEN1024-upscaled", float(effort_dict[gen]))
+            _add_per_gen(4, gen, "BIOSIG 2026 Paper (Fig. 4)", "Effort (ICML 2025)", "CLIP-SVD", "Zero-shot SOTA", "GPEN1024-upscaled", float(effort_dict[gen]))
         if gen in deit_dict:
-            _add_per_gen(gen, "BIOSIG 2026 Paper (Fig. 5)", "DeiTFake (2026)", "DeiT", "Zero-shot SOTA", "GPEN1024-upscaled", float(deit_dict[gen]))
+            _add_per_gen(4, gen, "BIOSIG 2026 Paper (Fig. 5)", "DeiTFake (2026)", "DeiT", "Zero-shot SOTA", "GPEN1024-upscaled", float(deit_dict[gen]))
 
     # Step 2 Nested LOAO per-generator unseen D-EER (%)
     s2_loao = data["step02_nested_loao"]
@@ -585,6 +1011,7 @@ def build_hqreenact_paper_comparison_df(
                 sub = lp[lp["test_attack"].astype(str) == gen]
                 if not sub.empty:
                     _add_per_gen(
+                        2,
                         gen,
                         "Ours (Step 2 Ojha)",
                         "Ojha Linear Probe (Nested LOAO)",
@@ -594,6 +1021,7 @@ def build_hqreenact_paper_comparison_df(
                         _safe_mean(sub, "D_EER_pct"),
                         _safe_mean(sub, "AUROC"),
                         _safe_mean(sub, "FNR_pct"),
+                        _safe_mean(sub, "Err_pct"),
                     )
 
     # Step 2 1->5 per-generator unseen D-EER (%)
@@ -605,6 +1033,7 @@ def build_hqreenact_paper_comparison_df(
                 sub = lp[lp["test_attack"].astype(str) == gen]
                 if not sub.empty:
                     _add_per_gen(
+                        2,
                         gen,
                         "Ours (Step 2 Ojha)",
                         "Ojha Linear Probe (1->5 Unseen)",
@@ -614,45 +1043,84 @@ def build_hqreenact_paper_comparison_df(
                         _safe_mean(sub, "D_EER_pct"),
                         _safe_mean(sub, "AUROC"),
                         _safe_mean(sub, "FNR_pct"),
+                        _safe_mean(sub, "Err_pct"),
                     )
 
-    # Step 3 GenD per-generator rows (single-attack test_attack matches, e.g. HyperReenact or Nested LOAO)
+    # Prefer zero-extra-cost ensemble_per_generator_results.csv when present (5/6 generators in cross_family!)
+    ens_pg = _filter_unseen(data.get("ensemble_per_generator", pd.DataFrame()))
+    covered_s3_keys: set[tuple[str, str]] = set()
+    covered_ens_keys: set[tuple[str, str]] = set()
+    if not ens_pg.empty and "test_attack" in ens_pg.columns:
+        for (proto, bb, mname), grp in ens_pg.groupby(["protocol", "backbone", "model_name"], sort=True):
+            is_ens = str(mname).startswith("gend_ensemble")
+            setup = str(grp["setup"].iloc[0]) if "setup" in grp.columns else str(mname)
+            src = "Ours (Step 4 Ensemble)" if is_ens else "Ours (Step 3 GenD)"
+            for gen in CANONICAL_GENERATORS:
+                sub = grp[grp["test_attack"].astype(str) == gen]
+                if not sub.empty:
+                    _add_per_gen(
+                        2,
+                        gen,
+                        src,
+                        f"{setup} ({proto})",
+                        str(bb),
+                        f"{proto} unseen",
+                        "not_upscaled 256x256 (face_crop 1.3x + aug)",
+                        _safe_mean(sub, "D_EER_pct"),
+                        _safe_mean(sub, "AUROC"),
+                        _safe_mean(sub, "FNR_pct"),
+                        _safe_mean(sub, "Err_pct"),
+                    )
+            if is_ens:
+                covered_ens_keys.add((str(proto), str(mname)))
+            else:
+                covered_s3_keys.add((str(proto), str(bb)))
+
+    # Step 3 GenD fallback per-generator rows (single-attack test_attack matches)
     if not s3_unseen.empty and "test_attack" in s3_unseen.columns:
         for (proto, bb, abl), grp in s3_unseen.groupby(["protocol", "backbone", "ablation"], sort=True):
+            if (str(proto), str(bb)) in covered_s3_keys:
+                continue
             setup = str(grp["setup"].iloc[0]) if "setup" in grp.columns else f"GenD ({abl})"
             for gen in CANONICAL_GENERATORS:
                 sub = grp[grp["test_attack"].astype(str) == gen]
                 if not sub.empty:
                     _add_per_gen(
+                        2,
                         gen,
                         "Ours (Step 3 GenD)",
                         f"{setup} ({proto})",
                         str(bb),
                         f"{proto} unseen",
-                        "not_upscaled 256x256 (0-leak)",
+                        "not_upscaled 256x256 (face_crop 1.3x + aug)",
                         _safe_mean(sub, "D_EER_pct"),
                         _safe_mean(sub, "AUROC"),
                         _safe_mean(sub, "FNR_pct"),
+                        _safe_mean(sub, "Err_pct"),
                     )
 
-    # Step 4 Ensemble per-generator rows
+    # Step 4 Ensemble fallback per-generator rows
     if not ens_unseen.empty and "test_attack" in ens_unseen.columns:
         ens_only = ens_unseen[ens_unseen["model_name"].astype(str).str.startswith("gend_ensemble")]
         for (proto, bb, mname), grp in ens_only.groupby(["protocol", "backbone", "model_name"], sort=True):
+            if (str(proto), str(mname)) in covered_ens_keys:
+                continue
             setup = str(grp["setup"].iloc[0]) if "setup" in grp.columns else str(mname)
             for gen in CANONICAL_GENERATORS:
                 sub = grp[grp["test_attack"].astype(str) == gen]
                 if not sub.empty:
                     _add_per_gen(
+                        2,
                         gen,
                         "Ours (Step 4 Ensemble)",
                         f"{setup} ({proto})",
                         str(bb),
                         f"{proto} unseen",
-                        "not_upscaled 256x256 (0-leak)",
+                        "not_upscaled 256x256 (face_crop 1.3x + aug)",
                         _safe_mean(sub, "D_EER_pct"),
                         _safe_mean(sub, "AUROC"),
                         _safe_mean(sub, "FNR_pct"),
+                        _safe_mean(sub, "Err_pct"),
                     )
 
     return pd.DataFrame(rows)
@@ -742,12 +1210,31 @@ def build_degradation_comparison_df(data: dict[str, Any]) -> pd.DataFrame:
     return pd.DataFrame(rows, columns=cols)
 
 
+def _lookup_pooled_l2w_eer(data: dict[str, Any], source: str, method: str, backbone: str) -> float:
+    """Return pooled ``latent_to_warping`` D-EER (%) for partial cross_family rows in Table 2.2."""
+    if "Step 3" in source:
+        df = data.get("step03_test", pd.DataFrame())
+        if not df.empty and {"fold_name", "backbone"}.issubset(df.columns):
+            sub = df[(df["fold_name"].astype(str) == "latent_to_warping") & (df["backbone"].astype(str) == backbone)]
+            if not sub.empty:
+                return _safe_mean(sub, "D_EER_pct")
+    if "Step 4" in source:
+        df = data.get("ensemble_test", pd.DataFrame())
+        if not df.empty and {"fold_name", "setup"}.issubset(df.columns):
+            base_setup = method.split(" (cross_family)")[0]
+            sub = df[(df["fold_name"].astype(str) == "latent_to_warping") & (df["setup"].astype(str) == base_setup)]
+            if not sub.empty:
+                return _safe_mean(sub, "D_EER_pct")
+    return float("nan")
+
+
 # ==============================================================================
 # 4. Defense-Ready Markdown Report Renderer
 # ==============================================================================
 
 
 def render_final_scoreboard_markdown(
+    data: dict[str, Any],
     master_df: pd.DataFrame,
     paper_df: pd.DataFrame,
     deg_df: pd.DataFrame,
@@ -758,84 +1245,174 @@ def render_final_scoreboard_markdown(
     paper_ref: dict[str, Any],
     saved_plots: list[Path],
 ) -> str:
-    """Render publication-grade Markdown final report with all tables and framing notes."""
+    """Render transparent, regime-separated Markdown final report with all tables and caveats."""
     lines: list[str] = [
         "# Final Cross-Generator Deepfake Detection Scoreboard (HQReenact)",
         "",
-        "Comprehensive synthesis across **Step 2 (Ojha UniversalFakeDetect Frozen ViT-L/14)**, "
-        "**Step 3 (GenD LayerNorm-Only PEFT ~0.03% + L2 Alignment & Uniformity)**, "
+        "Comprehensive, protocol-matched synthesis across **Step 2 (Ojha UniversalFakeDetect Frozen ViT-L/14)**, "
+        "**Step 3 (GenD LayerNorm-Only PEFT ~0.034% + L2 Alignment & Uniformity)**, "
         "**Step 4 (Zero-Cost CLIP + DINOv2 Probability Ensembling & Optional FFHQ Pairing)**, "
         "**Step 5 (Strategic Multi-Layer `L6 -> L12 -> L18 -> L24` Face Patch-CAM Proof)**, and "
-        "**Original HQReenact Paper Benchmarks (BIOSIG 2026)**.",
+        "**Original HQReenact Paper Benchmarks (BIOSIG 2026)** grouped strictly by difficulty tier.",
         "",
         "## 1. Master Cross-Generator Scoreboard (Unseen Generators, Frozen Clean `thr_val`)",
         "",
     ]
 
+    # --- Section 1.1: Strict Protocol-Matched cross_family Head-to-Head ---
+    cf_rows = (
+        master_df[
+            (master_df["protocol"].astype(str) == "cross_family")
+            & (master_df["fold_scope"].astype(str) == "all_unseen_folds")
+        ]
+        if not master_df.empty
+        else pd.DataFrame()
+    )
+    if not cf_rows.empty:
+        lines.extend(
+            [
+                "### 1.1 Protocol-Matched `cross_family` Direct Comparison (Same 2 Folds: `w2l` n=300 & `l2w` n=1200)",
+                "",
+                "> **Preprocessing Note:** Step 2 Ojha runs on **raw 256×256 PNGs without augmentations** "
+                "(retaining background & `lap_var=0.981` blur cues), whereas Step 3 GenD & Step 4 Ensemble run on "
+                "**`face_crop=True (1.3x)` + strong blur/JPEG/affine augmentations** (deliberately destroying raw shortcuts).",
+                "",
+                "| Stage | Method | Backbone | Preproc | Clean AUROC | Clean D-EER (%) | Clean Err (%) | `JPEG q40` Err (%) | `Blur σ=2` Err (%) | `Resize 64` Err (%) | Notes |",
+                "| --- | --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | --- |",
+            ]
+        )
+
+        cf_deg = (
+            deg_df[deg_df["protocol"].astype(str) == "cross_family"]
+            if not deg_df.empty
+            else pd.DataFrame()
+        )
+
+        def _deg_err_for_row(stage: str, method: str, bb: str, deg_name: str) -> float:
+            if cf_deg.empty:
+                return float("nan")
+            sub = cf_deg[(cf_deg["degradation"].astype(str) == deg_name) & (cf_deg["backbone"].astype(str) == bb)]
+            if sub.empty:
+                return float("nan")
+            if "Ojha LP" in method:
+                sub = sub[sub["series"].astype(str).str.contains("linear_probe")]
+            elif "cosine_knn" in method:
+                sub = sub[sub["series"].astype(str).str.contains("cosine_knn")]
+            elif "Step 3" in stage:
+                sub = sub[sub["stage"].astype(str) == "Step 3 GenD"]
+            elif "50/50" in method:
+                sub = sub[sub["series"].astype(str).str.contains("50/50")]
+            elif "Val-Tuned" in method:
+                sub = sub[sub["series"].astype(str).str.contains("Val-Tuned")]
+            return _safe_mean(sub, "Err_pct_mean")
+
+        for r in cf_rows.itertuples(index=False):
+            j40 = _deg_err_for_row(str(r.stage), str(r.method), str(r.backbone), "jpeg_q40")
+            b2 = _deg_err_for_row(str(r.stage), str(r.method), str(r.backbone), "blur_sigma_2")
+            r64 = _deg_err_for_row(str(r.stage), str(r.method), str(r.backbone), "resize_64")
+            lines.append(
+                f"| {r.stage} | **{r.method}** | `{r.backbone}` | {r.preprocessing or '-'} | "
+                f"{_fmt(r.AUROC_mean, 4)} | {_fmt(r.D_EER_pct_mean, 2)} | {_fmt(r.Err_pct_mean, 2)} | "
+                f"{_fmt(j40, 2)} | {_fmt(b2, 2)} | {_fmt(r64, 2)} | {r.notes or '-'} |"
+            )
+        lines.append("")
+
+    # --- Section 1.2: Full Master Scoreboard Across All Protocols ---
+    lines.extend(["### 1.2 Complete Multi-Protocol Scoreboard (Clean Test, Unweighted Fold Mean)", ""])
     if master_df.empty:
         lines.append("_No Step 2 / Step 3 / Step 4 result CSVs found yet._")
     else:
         lines.extend(
             [
-                "| Stage | Method | Backbone | Protocol | Scope | Unseen AUROC | AP | D-EER (%) | Δ vs Effort (5.03%) | Err (%) | FPR (%) | FNR (%) |",
-                "| --- | --- | --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |",
+                "| Stage | Method | Backbone | Protocol | Scope | Preproc | `n_test` | Unseen AUROC | AP | D-EER (%) | Err (%) | FPR (%) | FNR (%) | Notes |",
+                "| --- | --- | --- | --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- |",
             ]
         )
         for r in master_df.itertuples(index=False):
-            delta_str = (
-                f"{float(r.delta_D_EER_vs_effort_pct):+.2f}%"
-                if np.isfinite(r.delta_D_EER_vs_effort_pct)
-                else "-"
-            )
+            nt_s = f"{int(r.n_test_total)}" if np.isfinite(r.n_test_total) else "-"
             lines.append(
                 f"| {r.stage} | **{r.method}** | `{r.backbone}` | `{r.protocol}` | `{r.fold_scope}` | "
+                f"{r.preprocessing or '-'} | {nt_s} | "
                 f"{_fmt(r.AUROC_mean, 4)} | {_fmt(r.AP_mean, 4)} | {_fmt(r.D_EER_pct_mean, 2)} | "
-                f"{delta_str} | {_fmt(r.Err_pct_mean, 2)} | {_fmt(r.FPR_pct_mean, 2)} | {_fmt(r.FNR_pct_mean, 2)} |"
+                f"{_fmt(r.Err_pct_mean, 2)} | {_fmt(r.FPR_pct_mean, 2)} | {_fmt(r.FNR_pct_mean, 2)} | {r.notes or '-'} |"
             )
 
-    # --- Section 2: Direct Comparison vs Original HQReenact BIOSIG 2026 Paper ---
+    # --- Section 2: Tiered Comparison vs Original HQReenact BIOSIG 2026 Paper ---
     lines.extend(
         [
             "",
-            "## 2. Direct Comparison vs. Original HQReenact Paper (BIOSIG 2026 — `Facereenactment_Dataset.pdf`)",
+            "## 2. Tiered Comparison vs. Original HQReenact Paper (BIOSIG 2026 — `Facereenactment_Dataset.pdf`)",
             "",
-            "### 2.1 Overall D-EER (%) Benchmark (Lower is Better)",
+            "To prevent invalid apples-to-oranges comparisons, all benchmarks are strictly separated into **5 difficulty tiers** "
+            "from easiest (Tier 1: intra-dataset seen generators) to hardest (Tier 5: external cross-dataset out of HQReenact).",
             "",
-            "| Source | Method | Backbone | Evaluation Regime | Resolution / Split | D-EER (%) | Δ vs Effort (5.03%) | Unseen AUROC |",
-            "| --- | --- | --- | --- | --- | ---: | ---: | ---: |",
+            "### 2.1 Regime-Separated Overall D-EER (%) Benchmark (Lower is Better)",
+            "",
         ]
     )
-    overall_paper = paper_df[paper_df["comparison_scope"] == "overall"] if not paper_df.empty else pd.DataFrame()
-    for r in overall_paper.itertuples(index=False):
-        delta_s = (
-            f"{float(r.delta_D_EER_vs_effort_pct):+.2f}%"
-            if np.isfinite(r.delta_D_EER_vs_effort_pct)
-            else "-"
-        )
-        lines.append(
-            f"| {r.source} | **{r.method}** | `{r.backbone}` | {r.eval_regime} | {r.resolution_protocol} | "
-            f"**{_fmt(r.D_EER_pct, 2)}** | {delta_s} | {_fmt(r.AUROC, 4)} |"
-        )
+    overall_paper = (
+        paper_df[paper_df["comparison_scope"] == "overall"].copy()
+        if not paper_df.empty
+        else pd.DataFrame()
+    )
+    if not overall_paper.empty:
+        for t_rank in sorted(overall_paper["tier_rank"].astype(int).unique().tolist()):
+            sub_t = overall_paper[overall_paper["tier_rank"].astype(int) == t_rank]
+            lines.extend(
+                [
+                    f"#### {TIER_LABELS.get(t_rank, f'Tier {t_rank}')}",
+                    "",
+                    "| Source | Method | Backbone | Evaluation Regime | Resolution / Split | D-EER (%) | Err (%) | AUROC |",
+                    "| --- | --- | --- | --- | --- | ---: | ---: | ---: |",
+                ]
+            )
+            for r in sub_t.itertuples(index=False):
+                lines.append(
+                    f"| {r.source} | **{r.method}** | `{r.backbone}` | {r.eval_regime} | {r.resolution_protocol} | "
+                    f"**{_fmt(r.D_EER_pct, 2)}** | {_fmt(r.Err_pct, 2)} | {_fmt(r.AUROC, 4)} |"
+                )
+            if t_rank == 5:
+                lines.append(
+                    "| Ours (Steps 2–4) | _External DF40 / DFF transfer_ | `CLIP / DINOv2` | Cross-dataset HQ -> DF40 / DFF | "
+                    "Not evaluated locally (DF40/DFF datasets absent) | `-` | `-` | `-` |"
+                )
+            lines.append("")
 
-    # Per-generator 6-attack pivot table
-    per_gen = paper_df[paper_df["comparison_scope"] == "per_generator"] if not paper_df.empty else pd.DataFrame()
+    # --- Section 2.2: Honest Per-Generator 6-Attack Pivot Table ---
+    per_gen = (
+        paper_df[paper_df["comparison_scope"] == "per_generator"].copy()
+        if not paper_df.empty
+        else pd.DataFrame()
+    )
     if not per_gen.empty:
         lines.extend(
             [
+                "### 2.2 Per-Generator D-EER (%) Breakdown Across All 6 HQReenact Generators (With Explicit Coverage)",
                 "",
-                "### 2.2 Per-Generator D-EER (%) Breakdown Across All 6 HQReenact Generators",
+                "> **Coverage Transparency:** A 6-generator mean is reported **only** when all 6/6 generators are evaluated "
+                "individually. Partial `cross_family` rows explicitly display `Coverage` and the pooled `latent_to_warping` "
+                "(4 warping attacks) D-EER so a 1-generator score (`HyperReenact`) is never mistaken for a 6-generator average.",
                 "",
-                "| Source | Method | Backbone | DaGAN | HyperReenact | LIA | MCNet | MRFA | TPSMM | Mean D-EER (%) |",
-                "| --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |",
+                "| Source | Method | Backbone | Coverage | DaGAN | HyperReenact | LIA | MCNet | MRFA | TPSMM | 4-Warp Pooled | 6-Gen Mean D-EER (%) |",
+                "| --- | --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |",
             ]
         )
         for (src, meth, bb), grp in per_gen.groupby(["source", "method", "backbone"], sort=False):
             g_map = {str(r.generator): float(r.D_EER_pct) for r in grp.itertuples(index=False)}
             vals = [g_map.get(g, float("nan")) for g in CANONICAL_GENERATORS]
             finite_vals = [v for v in vals if np.isfinite(v)]
-            mean_v = float(np.mean(finite_vals)) if finite_vals else float("nan")
+            n_cov = len(finite_vals)
+            cov_str = f"{n_cov}/6" if n_cov >= 5 else f"{n_cov}/6 (partial)"
+            pooled_l2w = float("nan")
+            if n_cov < 5 and "cross_family" in str(meth):
+                pooled_l2w = _lookup_pooled_l2w_eer(data, str(src), str(meth), str(bb))
+            mean_cell = f"**{_fmt(float(np.mean(finite_vals)), 2)}**" if n_cov == 6 else (
+                f"_{_fmt(float(np.mean(finite_vals)), 2)} (5-gen)_" if n_cov == 5 else "_n/a (partial)_"
+            )
             cells = " | ".join(_fmt(v, 2) for v in vals)
-            lines.append(f"| {src} | **{meth}** | `{bb}` | {cells} | **{_fmt(mean_v, 2)}** |")
+            lines.append(
+                f"| {src} | **{meth}** | `{bb}` | {cov_str} | {cells} | {_fmt(pooled_l2w, 2)} | {mean_cell} |"
+            )
 
     note_txt = str(
         paper_ref.get(
@@ -850,38 +1427,54 @@ def render_final_scoreboard_markdown(
         ]
     )
 
-    # --- Section 3: GenD Sec. 4.6 Degradation Robustness ---
+    # --- Section 3: Protocol-Isolated GenD Sec. 4.6 Degradation Robustness ---
     lines.extend(
         [
             "",
-            "## 3. GenD Sec. 4.6 Degradation Robustness (Frozen Clean `thr_val`)",
+            "## 3. GenD Sec. 4.6 Degradation Robustness (Frozen Clean `thr_val`, Protocol-Isolated)",
             "",
         ]
     )
     if deg_df.empty:
         lines.append("_No degradation evaluation CSVs found yet._")
     else:
-        lines.extend(
-            [
-                "| Degradation | Stage | Model Series | Protocol | AUROC | D-EER (%) | Err (%) | FPR (%) | FNR (%) |",
-                "| --- | --- | --- | --- | ---: | ---: | ---: | ---: | ---: |",
-            ]
-        )
-        deg_order = list(dict.fromkeys(deg_df["degradation"].astype(str).tolist()))
-        for deg in deg_order:
-            sub = deg_df[deg_df["degradation"].astype(str) == deg]
-            for r in sub.itertuples(index=False):
-                lines.append(
-                    f"| `{r.degradation}` | {r.stage} | **{r.series}** | `{r.protocol}` | "
-                    f"{_fmt(r.AUROC_mean, 4)} | {_fmt(r.D_EER_pct_mean, 2)} | "
-                    f"{_fmt(r.Err_pct_mean, 2)} | {_fmt(r.FPR_pct_mean, 2)} | {_fmt(r.FNR_pct_mean, 2)} |"
-                )
+        protocols_present = list(dict.fromkeys(deg_df["protocol"].astype(str).tolist()))
+        # Put cross_family first so matched comparison leads.
+        protocols_ordered = [p for p in ("cross_family", "nested_loao", "one_to_five") if p in protocols_present]
+        for p in protocols_present:
+            if p not in protocols_ordered:
+                protocols_ordered.append(p)
 
-    # --- Section 4: Multi-Layer Face Patch-CAM Evolution (L6 -> L12 -> L18 -> L24) ---
+        for p_idx, proto_name in enumerate(protocols_ordered, start=1):
+            sub_p = deg_df[deg_df["protocol"].astype(str) == proto_name]
+            scope_note = (
+                "Matched Step 2 Ojha vs. Step 3 GenD vs. Step 4 Ensemble on identical 2 folds"
+                if proto_name == "cross_family"
+                else "Step 2 Ojha 6-fold reference (kept strictly separate from cross_family)"
+            )
+            lines.extend(
+                [
+                    f"### 3.{p_idx} Protocol: `{proto_name}` ({scope_note})",
+                    "",
+                    "| Degradation | Stage | Model Series | AUROC | D-EER (%) | Err (%) | FPR (%) | FNR (%) |",
+                    "| --- | --- | --- | ---: | ---: | ---: | ---: | ---: |",
+                ]
+            )
+            deg_order = list(dict.fromkeys(sub_p["degradation"].astype(str).tolist()))
+            for deg in deg_order:
+                sub = sub_p[sub_p["degradation"].astype(str) == deg]
+                for r in sub.itertuples(index=False):
+                    lines.append(
+                        f"| `{r.degradation}` | {r.stage} | **{r.series}** | "
+                        f"{_fmt(r.AUROC_mean, 4)} | {_fmt(r.D_EER_pct_mean, 2)} | "
+                        f"{_fmt(r.Err_pct_mean, 2)} | {_fmt(r.FPR_pct_mean, 2)} | {_fmt(r.FNR_pct_mean, 2)} |"
+                    )
+            lines.append("")
+
+    # --- Section 4: Multi-Layer Face Patch-CAM Evolution (Calibrated vs Phase 1/2) ---
     lines.extend(
         [
-            "",
-            "## 4. Strategic Multi-Layer Face Patch-CAM Evolution (`L6 -> L12 -> L18 -> L24`, Phase 2 Baseline: `55–81%`)",
+            "## 4. Strategic Multi-Layer Face Patch-CAM Evolution (`L6 -> L12 -> L18 -> L24`, Calibrated vs. Phase 1/2)",
             "",
         ]
     )
@@ -894,12 +1487,38 @@ def render_final_scoreboard_markdown(
     else:
         all_evo = patch_cam_evo_df[patch_cam_evo_df["attack"].astype(str) == "ALL"]
         layers = sorted({int(l) for l in all_evo["layer"].tolist()})
-        header_l = " | ".join(f"L{l} CAM_bord (%)" for l in layers)
-        sep_l = " | ".join("---:" for _ in layers)
+        has_face_aligned = "cam_bord_face_pct_mean" in all_evo.columns and "face_focus_ratio_mean" in all_evo.columns
+        unif_58 = uniform_border_baseline_pct(224, 0.58)
+        unif_face = (
+            float(all_evo["uniform_bord_face_pct"].iloc[0])
+            if "uniform_bord_face_pct" in all_evo.columns
+            else unif_58
+        )
+
         lines.extend(
             [
-                f"| Model Tag | Stage | Backbone | {header_l} | Final L{layers[-1]} Attn_bord (%) |",
-                f"| --- | --- | --- | {sep_l} | ---: |",
+                f"> **Metric Calibration Note (Why Raw `58%` Border % Looks High):** A 58% central square covers only `33.68%` of image area, "
+                f"so a **uniform map scores `{unif_58:.2f}%` `CAM_bord_%`**, NOT 50%! Furthermore, Step 3 checkpoints use `face_crop=True (1.3x)`, "
+                "which zooms the anatomical face to `76.9%` (`59.2%` area, uniform border `40.48%`); evaluating a fixed `58%` box on a cropped face "
+                "counts `43.15%` of the face (forehead, chin, jaw, cheeks) as border. **Area-Normalized Facial Focus Ratio (`C/B`)** removes this box-area bias: "
+                f"`1.00x = uniform`, `>1.00x = facial focus`, `<1.00x = border overfit` (Phase 1/2 CLIP Fake & DINOv2 Real = `{PHASE1_DIAGNOSTIC_WORST_FOCUS_RATIO:.2f}x` = `83%` bord).",
+                "",
+            ]
+        )
+
+        header_l = " | ".join(f"L{l} CAM_bord (%)" for l in layers)
+        sep_l = " | ".join("---:" for _ in layers)
+        extra_hdr = (
+            f" | L{layers[-1]} Face-Box Bord (%) | L{layers[-1]} Focus C/B | L{layers[-1]} [CLS]-Cosine Bord (%)"
+            if has_face_aligned
+            else f" | L{layers[-1]} Focus C/B (58% box) | L{layers[-1]} [CLS]-Cosine Bord (%)"
+        )
+        extra_sep = " | ---: | ---: | ---:" if has_face_aligned else " | ---: | ---:"
+
+        lines.extend(
+            [
+                f"| Model Tag | Stage | Backbone | {header_l}{extra_hdr} |",
+                f"| --- | --- | --- | {sep_l}{extra_sep} |",
             ]
         )
         for (tag, stage, bb), grp in all_evo.groupby(["model_tag", "stage", "backbone"], sort=False):
@@ -910,17 +1529,69 @@ def render_final_scoreboard_markdown(
                 l_vals.append(_fmt(float(s["cam_bord_pct_mean"].iloc[0]), 2) if not s.empty else "-")
             last_s = grp[grp["layer"] == layers[-1]]
             attn_last = _fmt(float(last_s["attn_bord_pct_mean"].iloc[0]), 2) if not last_s.empty else "-"
-            lines.append(f"| `{tag}` | {stage_disp} | `{bb}` | {' | '.join(l_vals)} | {attn_last} |")
+            if has_face_aligned and not last_s.empty:
+                face_b = _fmt(float(last_s["cam_bord_face_pct_mean"].iloc[0]), 2)
+                fr_val = float(last_s["face_focus_ratio_mean"].iloc[0])
+                lines.append(
+                    f"| `{tag}` | {stage_disp} | `{bb}` | {' | '.join(l_vals)} | **{face_b}** | **{fr_val:.2f}x** | {attn_last} |"
+                )
+            else:
+                last_b = float(last_s["cam_bord_pct_mean"].iloc[0]) if not last_s.empty else float("nan")
+                fr_58 = _focus_ratio_from_border_pct(last_b, unif_58)
+                lines.append(
+                    f"| `{tag}` | {stage_disp} | `{bb}` | {' | '.join(l_vals)} | **{fr_58:.2f}x** | {attn_last} |"
+                )
+
+        # Show Real vs Fake split if available (direct mirror of Phase 1/2 diagnostic)
+        rf_evo = patch_cam_evo_df[
+            (patch_cam_evo_df["attack"].astype(str).isin({"ALL_REAL", "ALL_FAKE"}))
+            & (patch_cam_evo_df["stage"].astype(str) == "gend_after")
+            & (patch_cam_evo_df["layer"] == layers[-1])
+        ]
+        if not rf_evo.empty:
+            lines.extend(
+                [
+                    "",
+                    f"**REAL vs. FAKE Spatial Focus Breakdown at Final Layer `L{layers[-1]}` (Mirroring Phase 1/2 Diagnostic):**",
+                    "",
+                    "| Model Tag | Subset | `CAM_bord_%` (58% box) | `CAM_bord_face_%` | Focus Ratio `C/B` | Status vs. Uniform (`1.00x`) |",
+                    "| --- | --- | ---: | ---: | ---: | --- |",
+                ]
+            )
+            for r in rf_evo.itertuples(index=False):
+                cb_v = float(getattr(r, "face_focus_ratio_mean", float("nan")))
+                fb_v = float(getattr(r, "cam_bord_face_pct_mean", float("nan")))
+                status = "Face-focused" if (np.isfinite(cb_v) and cb_v >= 1.0) else "Border-heavy"
+                lines.append(
+                    f"| `{r.model_tag}` | `{r.attack}` | {_fmt(r.cam_bord_pct_mean, 2)} | "
+                    f"{_fmt(fb_v, 2)} | **{cb_v:.2f}x** | {status} |"
+                )
 
         if not patch_cam_sum_df.empty:
-            lines.extend(["", "**Quantitative Border-Energy Reduction Summary (vs. Phase 2 `55–81%` background-overfitting baseline):**", ""])
+            lines.extend(
+                [
+                    "",
+                    f"**Quantitative Summary (vs. Uniform `{unif_face:.1f}%` & Phase 1/2 Worst Focus Ratio `{PHASE1_DIAGNOSTIC_WORST_FOCUS_RATIO:.2f}x`):**",
+                    "",
+                ]
+            )
             for r in patch_cam_sum_df.itertuples(index=False):
-                lines.append(
-                    f"- `{r.model_tag}`: final `CAM_bord_% = {_fmt(r.final_cam_bord_pct_mean, 2)}%` "
-                    f"(Δ vs Frozen same-head = `{float(r.delta_gend_vs_frozen_final_pct):+.2f}%`, "
-                    f"Δ depth `L_last - L_first` = `{float(r.delta_depth_gend_Llast_minus_Lfirst_pct):+.2f}%`, "
-                    f"Δ vs Phase 2 mid 68% = `{float(r.delta_vs_phase2_mid68_pct):+.2f}%`)."
-                )
+                if hasattr(r, "final_face_focus_ratio_mean") and np.isfinite(getattr(r, "final_face_focus_ratio_mean")):
+                    lines.append(
+                        f"- `{r.model_tag}`: face-box `CAM_bord = {_fmt(r.final_cam_bord_face_pct_mean, 2)}%` "
+                        f"(uniform `{_fmt(r.uniform_bord_face_pct, 1)}%`), **Focus Ratio `C/B = {float(r.final_face_focus_ratio_mean):.2f}x`** "
+                        f"(Real `{float(r.final_real_focus_ratio_mean):.2f}x` | Fake `{float(r.final_fake_focus_ratio_mean):.2f}x`, "
+                        f"Δ vs Phase 1 `0.40x` = `{float(r.delta_focus_vs_phase1_040x):+.2f}x`; "
+                        f"legacy 58% `CAM_bord = {_fmt(r.final_cam_bord_pct_mean, 2)}%`, Δ vs Frozen = `{float(r.delta_gend_vs_frozen_final_pct):+.2f}%`)."
+                    )
+                else:
+                    fr_58 = _focus_ratio_from_border_pct(float(r.final_cam_bord_pct_mean), unif_58)
+                    lines.append(
+                        f"- `{r.model_tag}`: legacy 58% `CAM_bord = {_fmt(r.final_cam_bord_pct_mean, 2)}%` "
+                        f"(uniform `{unif_58:.2f}%`, **58%-box Focus Ratio `C/B = {fr_58:.2f}x`** vs Phase 1 `0.40x`, "
+                        f"Δ vs Frozen same-head = `{float(r.delta_gend_vs_frozen_final_pct):+.2f}%`; "
+                        "re-run `s02` on Colab GPU to add exact `76.9%` face-cropped box & Real/Fake signed splits)."
+                    )
 
     # --- Section 5: Optional Phase 4 Exp A (FFHQ Paired Training) ---
     lines.extend(["", "## 5. Optional Phase 4 Exp A — FFHQ Paired Training Status", ""])
@@ -955,24 +1626,37 @@ def render_final_scoreboard_markdown(
 
 
 # ==============================================================================
-# 5. Publication Figures (4 Matplotlib Charts, Gracefully Guarded)
+# 5. Publication Figures (4 Clean, Regime-Transparent Matplotlib Charts)
 # ==============================================================================
+
+
+def _short_series_label(s: str) -> str:
+    return (
+        s.replace("Setup 4: Full GenD LN+L2+UA", "GenD Full")
+        .replace("Step 4 GenD Ensemble", "Ensemble")
+        .replace("clip_vit_l14", "CLIP")
+        .replace("dinov2_vit_l14", "DINOv2")
+        .replace("linear_probe", "LP")
+        .replace("cosine_knn_k", "kNN-k")
+    )
 
 
 def save_final_scoreboard_figures(
     out_dir: Path,
+    data: dict[str, Any],
     master_df: pd.DataFrame,
     paper_df: pd.DataFrame,
     deg_df: pd.DataFrame,
     patch_cam_evo_df: pd.DataFrame,
     paper_ref: dict[str, Any],
 ) -> list[Path]:
-    """Generate 4 publication figures when ``matplotlib`` is installed."""
+    """Generate 4 clean publication figures when ``matplotlib`` is installed."""
     try:
         import matplotlib  # type: ignore[import-not-found]
 
         matplotlib.use("Agg")
         import matplotlib.pyplot as plt  # type: ignore[import-not-found]
+        from matplotlib.patches import Patch  # type: ignore[import-not-found]
     except ImportError:
         print("[Step 5 INFO] matplotlib not installed; skipping PNG figure generation.")
         return []
@@ -980,54 +1664,167 @@ def save_final_scoreboard_figures(
     out_dir.mkdir(parents=True, exist_ok=True)
     saved: list[Path] = []
 
-    # --- Fig 01: Overall Cross-Generator D-EER (%) Comparison vs BIOSIG 2026 Paper ---
-    overall = paper_df[paper_df["comparison_scope"] == "overall"].copy() if not paper_df.empty else pd.DataFrame()
+    # ------------------------------------------------------------------
+    # Fig 01: 5-Tier Regime-Separated Cross-Generator D-EER (%) Comparison
+    # ------------------------------------------------------------------
+    overall = (
+        paper_df[paper_df["comparison_scope"] == "overall"].copy()
+        if not paper_df.empty
+        else pd.DataFrame()
+    )
     if not overall.empty:
-        # Keep representative cross-dataset / zero-shot / unseen models (skip extreme 40%+ DeiTFake distortion if desired, or plot all capped clearly)
-        sel = overall[
-            overall["source"].str.contains("Ours|Fig\\. 4|Exp 5", regex=True)
-        ].copy()
-        if not sel.empty:
-            labels = [
-                f"{r.method}\n({r.backbone}, {r.eval_regime.split('(')[0].strip()})"
-                for r in sel.itertuples(index=False)
-            ]
-            eers = [float(r.D_EER_pct) for r in sel.itertuples(index=False)]
-            colors = [
-                "#7f7f7f"
-                if "BIOSIG" in str(r.source)
-                else ("#1f77b4" if "Step 2" in str(r.source) else ("#2ca02c" if "Step 3" in str(r.source) else "#ff7f0e"))
-                for r in sel.itertuples(index=False)
-            ]
-            fig, ax = plt.subplots(figsize=(11.5, max(4.5, 0.48 * len(labels) + 1.5)))
-            y_pos = np.arange(len(labels))
-            bars = ax.barh(y_pos, eers, color=colors, edgecolor="black", alpha=0.88)
+        # Select concise, representative rows per tier (avoiding redundant RF/kNN clutter while keeping all 5 tiers!)
+        selected_rows: list[Any] = []
+        for r in overall.itertuples(index=False):
+            t = int(r.tier_rank)
+            m = str(r.method)
+            s = str(r.source)
+            if t == 1:
+                if "SVC" in m or ("Linear Probe" in m):
+                    selected_rows.append(r)
+            elif t == 2:
+                if ("cosine_knn" in m) or ("Val-Tuned" in m):
+                    continue
+                if "One-to-Five" in str(r.eval_regime):
+                    continue
+                selected_rows.append(r)
+            elif t == 3:
+                if "JPEG q40" in m:
+                    selected_rows.append(r)
+            elif t == 4:
+                if ("Effort" in m) or ("DF40 -> HQReenact" in m and "SVC" in m) or ("DF40+DFF -> HQReenact OpenCLIP + SVC" in m):
+                    selected_rows.append(r)
+            elif t == 5:
+                if ("HQReenact -> DF40" in m and "SVC" in m) or ("HQReenact -> DFF OpenCLIP + SVC" in m):
+                    selected_rows.append(r)
+
+        if selected_rows:
+            tier_colors = {
+                1: "#4c72b0",
+                2: "#2ca02c",
+                3: "#ff7f0e",
+                4: "#9467bd",
+                5: "#c44e52",
+            }
+            # Build y positions with visual tier gaps
+            y_positions: list[float] = []
+            labels: list[str] = []
+            eers: list[float] = []
+            val_annotations: list[str] = []
+            colors: list[str] = []
+            hatches: list[str] = []
+            tier_headers: list[tuple[float, str]] = []
+            dividers: list[float] = []
+
+            cur_y = 0.0
+            prev_tier: int | None = None
+            for r in selected_rows:
+                t = int(r.tier_rank)
+                if prev_tier is not None and t != prev_tier:
+                    dividers.append(cur_y + 0.15)
+                    cur_y += 0.85
+                if prev_tier != t:
+                    tier_headers.append((cur_y - 0.55, TIER_LABELS[t]))
+                    cur_y += 0.45
+                prev_tier = t
+
+                is_paper = "BIOSIG" in str(r.source)
+                short_m = _short_series_label(str(r.method))
+                short_bb = _short_series_label(str(r.backbone))
+                reg_tag = ""
+                if t == 2:
+                    if "Nested LOAO" in str(r.eval_regime):
+                        reg_tag = " [LOAO]"
+                    elif "Cross-Family" in str(r.eval_regime) or "cross_family" in str(r.eval_regime):
+                        reg_tag = " [Cross-Fam]"
+                prefix = "[Paper] " if is_paper else "[Ours] "
+                labels.append(f"{prefix}{short_m} ({short_bb}){reg_tag}")
+                v_eer = float(r.D_EER_pct)
+                v_err = float(getattr(r, "Err_pct", float("nan")))
+                eers.append(v_eer)
+                if t == 3 and np.isfinite(v_err):
+                    val_annotations.append(f"{v_eer:.2f}% (frozen Err: {v_err:.1f}%)")
+                else:
+                    val_annotations.append(f"{v_eer:.2f}%")
+                colors.append(tier_colors[t])
+                hatches.append("///" if is_paper else "")
+                y_positions.append(cur_y)
+                cur_y += 0.85
+
+            fig_h = max(6.2, 0.42 * len(labels) + 2.6)
+            fig, ax = plt.subplots(figsize=(12.6, fig_h))
+            max_eer = max(eers) if eers else 10.0
+            x_lim = max(47.0, max_eer * 1.18)
+
+            for y_p, v, ann, col, ht in zip(y_positions, eers, val_annotations, colors, hatches):
+                ax.barh(
+                    y_p,
+                    v,
+                    height=0.66,
+                    color=col,
+                    edgecolor="#222222",
+                    linewidth=0.7,
+                    hatch=ht,
+                    alpha=0.86 if not ht else 0.65,
+                )
+                ax.text(v + 0.45, y_p, ann, va="center", fontsize=8.1, fontweight="bold" if not ht else "normal")
+
+            for d_y in dividers:
+                ax.axhline(d_y, color="#999999", linestyle="--", linewidth=0.9, alpha=0.65)
+            for h_y, h_txt in tier_headers:
+                ax.text(
+                    x_lim * 0.99,
+                    h_y + 0.35,
+                    h_txt,
+                    ha="right",
+                    va="center",
+                    fontsize=8.3,
+                    fontweight="bold",
+                    color="#333333",
+                    bbox={"boxstyle": "round,pad=0.2", "facecolor": "#f5f5f5", "edgecolor": "#cccccc", "alpha": 0.9},
+                )
+
+            ax.set_yticks(y_positions)
+            ax.set_yticklabels(labels, fontsize=8.4)
             ax.invert_yaxis()
-            ax.set_yticks(y_pos)
-            ax.set_yticklabels(labels, fontsize=8.5)
-            ax.set_xlabel("Detection Equal Error Rate — D-EER (%) (Lower is Better)")
-            ax.set_title("Overall Cross-Generator D-EER (%): BIOSIG 2026 Benchmarks vs. Ours (Steps 2–4)", fontweight="bold")
-            effort_ref = float(
-                paper_ref.get("sota_per_generator_eer_pct", {}).get("effort_icml2025", {}).get("mean", 5.03)
+            ax.set_xlim(0.0, x_lim)
+            ax.set_xlabel("Detection Equal Error Rate — D-EER (%) (Lower is Better — Grouped Strictly by Evaluation Tier)", fontsize=9.5)
+            ax.set_title(
+                "Regime-Separated D-EER (%): BIOSIG 2026 HQReenact Paper (Hatched) vs. Ours (Solid)",
+                fontsize=11.5,
+                fontweight="bold",
+                pad=12,
             )
-            ax.axvline(effort_ref, color="#d62728", linestyle="--", linewidth=1.6, label=f"Effort ICML 2025 Mean ({effort_ref:.2f}%)")
-            for bar, v in zip(bars, eers):
-                ax.text(v + 0.25, bar.get_y() + bar.get_height() / 2.0, f"{v:.2f}%", va="center", fontsize=8)
             ax.grid(True, axis="x", linestyle="--", alpha=0.35)
-            ax.legend(fontsize=8.5)
+            legend_elems = [
+                Patch(facecolor="#aaaaaa", edgecolor="#222222", hatch="///", alpha=0.65, label="BIOSIG 2026 Paper (GPEN1024)"),
+                Patch(facecolor="#2ca02c", edgecolor="#222222", alpha=0.86, label="Ours (not_upscaled 256×256, 0-Leakage)"),
+            ]
+            ax.legend(handles=legend_elems, loc="lower right", fontsize=8.5, framealpha=0.95)
             fig.tight_layout()
             p1 = out_dir / "fig01_cross_generator_comparison.png"
             fig.savefig(p1, dpi=150)
             plt.close(fig)
             saved.append(p1)
 
-    # --- Fig 02: GenD Fig. 5 Multi-Panel Degradation Robustness Curves ---
+    # ------------------------------------------------------------------
+    # Fig 02: Protocol-Isolated GenD Sec. 4.6 Degradation Curves (NO Mixing!)
+    # ------------------------------------------------------------------
     if not deg_df.empty:
+        # Strictly isolate to a single protocol (prefer cross_family where Steps 2, 3, 4 coexist!)
+        protos = set(deg_df["protocol"].astype(str).unique().tolist())
+        chosen_proto = "cross_family" if "cross_family" in protos else sorted(protos)[0]
+        deg_iso = deg_df[deg_df["protocol"].astype(str) == chosen_proto].copy()
+
+        # Keep clean high-signal series (LP + GenD + Ensemble 50/50 & Val-Tuned; skip noisy kNN clutter if LP present)
+        series_all = list(dict.fromkeys(deg_iso["series"].astype(str).tolist()))
+        series_list = [s for s in series_all if "cosine_knn" not in s] or series_all
+
         blur_order = ["clean", "blur_sigma_0.5", "blur_sigma_1", "blur_sigma_1.5", "blur_sigma_2", "blur_sigma_3"]
         jpeg_order = ["clean", "jpeg_q100", "jpeg_q80", "jpeg_q60", "jpeg_q40", "jpeg_q20"]
         resize_order = ["clean", "resize_224", "resize_112", "resize_64"]
 
-        avail_degs = set(deg_df["degradation"].astype(str).unique().tolist())
+        avail_degs = set(deg_iso["degradation"].astype(str).unique().tolist())
         panels = [
             ("Gaussian Blur (σ)", [d for d in blur_order if d in avail_degs]),
             ("JPEG Compression Quality", [d for d in jpeg_order if d in avail_degs]),
@@ -1035,135 +1832,375 @@ def save_final_scoreboard_figures(
         ]
         panels = [(t, ds) for t, ds in panels if len(ds) >= 2]
         if panels:
-            fig, axes = plt.subplots(2, len(panels), figsize=(4.6 * len(panels), 7.6), squeeze=False)
-            series_list = list(dict.fromkeys(deg_df["series"].astype(str).tolist()))
+            fig, axes = plt.subplots(2, len(panels), figsize=(4.9 * len(panels), 8.2), squeeze=False)
+            palette = [
+                "#1f77b4",
+                "#17becf",
+                "#2ca02c",
+                "#98df8a",
+                "#ff7f0e",
+                "#d62728",
+                "#9467bd",
+                "#8c564b",
+            ]
+            color_map = {s: palette[i % len(palette)] for i, s in enumerate(series_list)}
+
             for col_i, (p_title, degs) in enumerate(panels):
-                x = np.arange(len(degs))
+                x_all = np.arange(len(degs))
                 ax_auc = axes[0, col_i]
                 ax_err = axes[1, col_i]
                 for s_name in series_list:
-                    sub_s = deg_df[deg_df["series"].astype(str) == s_name]
+                    sub_s = deg_iso[deg_iso["series"].astype(str) == s_name]
                     aucs = [_safe_mean(sub_s[sub_s["degradation"] == d], "AUROC_mean") for d in degs]
                     errs = [_safe_mean(sub_s[sub_s["degradation"] == d], "Err_pct_mean") for d in degs]
                     is_ojha = s_name.startswith("Ojha")
-                    ls = "--" if is_ojha else "-"
-                    lw = 1.6 if is_ojha else 2.2
-                    mk = "^" if is_ojha else "o"
-                    if any(np.isfinite(aucs)):
-                        ax_auc.plot(x, aucs, marker=mk, linestyle=ls, linewidth=lw, label=s_name)
-                    if any(np.isfinite(errs)):
-                        ax_err.plot(x, errs, marker=mk, linestyle=ls, linewidth=lw, label=s_name)
-                ax_auc.set_title(f"{p_title} — Unseen AUROC", fontsize=10, fontweight="bold")
-                ax_auc.set_xticks(x)
-                ax_auc.set_xticklabels(degs, rotation=30, ha="right", fontsize=8)
-                ax_auc.set_ylim(0.5, 1.02)
+                    is_ens50 = "50/50" in s_name
+                    ls = "--" if is_ojha else ("-" if is_ens50 else "-.")
+                    lw = 1.7 if is_ojha else (2.6 if is_ens50 else 1.9)
+                    mk = "^" if is_ojha else ("o" if is_ens50 else "s")
+                    lbl = _short_series_label(s_name)
+
+                    # Filter finite points so 8-deg Step 2/3 series connect cleanly on 14-deg axes (NO NaN breaks!)
+                    valid_a = [(xi, yi) for xi, yi in zip(x_all, aucs) if np.isfinite(yi)]
+                    if valid_a:
+                        ax_auc.plot(
+                            [p[0] for p in valid_a],
+                            [p[1] for p in valid_a],
+                            marker=mk,
+                            linestyle=ls,
+                            linewidth=lw,
+                            markersize=5.5,
+                            color=color_map[s_name],
+                            label=lbl,
+                        )
+                    valid_e = [(xi, yi) for xi, yi in zip(x_all, errs) if np.isfinite(yi)]
+                    if valid_e:
+                        ax_err.plot(
+                            [p[0] for p in valid_e],
+                            [p[1] for p in valid_e],
+                            marker=mk,
+                            linestyle=ls,
+                            linewidth=lw,
+                            markersize=5.5,
+                            color=color_map[s_name],
+                            label=lbl,
+                        )
+
+                ax_auc.set_title(f"{p_title} — Unseen AUROC", fontsize=9.8, fontweight="bold")
+                ax_auc.set_xticks(x_all)
+                ax_auc.set_xticklabels(degs, rotation=32, ha="right", fontsize=8)
+                ax_auc.set_ylim(0.50, 1.02)
                 ax_auc.grid(True, linestyle="--", alpha=0.35)
                 if col_i == 0:
                     ax_auc.set_ylabel("Mean Unseen AUROC")
 
-                ax_err.set_title(f"{p_title} — Error (%) @ Frozen Clean thr_val", fontsize=10, fontweight="bold")
-                ax_err.set_xticks(x)
-                ax_err.set_xticklabels(degs, rotation=30, ha="right", fontsize=8)
+                ax_err.set_title(f"{p_title} — Error (%) @ Frozen thr_val", fontsize=9.8, fontweight="bold")
+                ax_err.set_xticks(x_all)
+                ax_err.set_xticklabels(degs, rotation=32, ha="right", fontsize=8)
                 ax_err.set_ylim(0.0, 55.0)
                 ax_err.grid(True, linestyle="--", alpha=0.35)
                 if col_i == 0:
                     ax_err.set_ylabel("Mean Error (%) — Lower is Better")
-                if col_i == len(panels) - 1:
-                    ax_auc.legend(fontsize=7.5, loc="lower left")
 
-            fig.suptitle("GenD Sec. 4.6 Degradation Stress Tests: Frozen Ojha vs. GenD LN-Tuned vs. Ensemble", fontsize=11.5, fontweight="bold")
-            fig.tight_layout(rect=[0, 0, 1, 0.95])
+            handles, lbls = axes[0, 0].get_legend_handles_labels()
+            fig.legend(
+                handles,
+                lbls,
+                loc="lower center",
+                ncol=min(3, max(1, len(lbls))),
+                fontsize=8.3,
+                framealpha=0.95,
+                bbox_to_anchor=(0.5, 0.01),
+            )
+            fig.suptitle(
+                f"GenD Sec. 4.6 Degradation Stress Tests (Protocol-Matched: {chosen_proto}, Frozen Clean thr_val)",
+                fontsize=11.5,
+                fontweight="bold",
+                y=0.985,
+            )
+            fig.tight_layout(rect=[0.0, 0.09, 1.0, 0.94])
             p2 = out_dir / "fig02_degradation_robustness_curves.png"
             fig.savefig(p2, dpi=150)
             plt.close(fig)
             saved.append(p2)
 
-    # --- Fig 03: Strategic Layer Patch-CAM Border-Energy Evolution ---
+    # ------------------------------------------------------------------
+    # Fig 03: Patch-CAM Border % vs Uniform Baseline + Facial Focus Ratio C/B
+    # ------------------------------------------------------------------
     if not patch_cam_evo_df.empty:
-        all_evo = patch_cam_evo_df[patch_cam_evo_df["attack"].astype(str) == "ALL"]
+        all_evo = patch_cam_evo_df[patch_cam_evo_df["attack"].astype(str) == "ALL"].copy()
         if not all_evo.empty:
             layers = sorted({int(l) for l in all_evo["layer"].tolist()})
             x = np.arange(len(layers))
-            fig, ax = plt.subplots(figsize=(8.6, 5.0))
-            ax.axhspan(55.0, 81.0, color="#d62728", alpha=0.14, label="Phase 2 Baseline Border Focus (55–81%)")
+            has_face = "cam_bord_face_pct_mean" in all_evo.columns and "face_focus_ratio_mean" in all_evo.columns
+            unif_58 = uniform_border_baseline_pct(224, 0.58)
+            unif_ref = (
+                float(all_evo["uniform_bord_face_pct"].iloc[0])
+                if has_face and "uniform_bord_face_pct" in all_evo.columns
+                else unif_58
+            )
+            col_b = "cam_bord_face_pct_mean" if has_face else "cam_bord_pct_mean"
+
+            fig, (ax_b, ax_r) = plt.subplots(1, 2, figsize=(13.6, 5.2))
+
+            # Left panel: Border % vs exact uniform baseline (NOT misleading 55-81% band!)
+            ax_b.axhline(
+                unif_ref,
+                color="#333333",
+                linestyle=":",
+                linewidth=1.7,
+                label=f"Uniform Map Baseline ({unif_ref:.1f}%)",
+            )
+            ax_b.axhspan(0.0, unif_ref, color="#2ca02c", alpha=0.07, label="Face-Focused (< Uniform)")
+            ax_b.axhspan(unif_ref, 100.0, color="#d62728", alpha=0.07, label="Border-Heavy (> Uniform)")
+
+            # Right panel: Area-Normalized Facial Focus Ratio (C/B) vs Phase 1/2 (0.40x)
+            ax_r.axhline(1.0, color="#333333", linestyle=":", linewidth=1.7, label="Uniform Map (1.00x)")
+            ax_r.axhline(
+                PHASE1_DIAGNOSTIC_WORST_FOCUS_RATIO,
+                color="#d62728",
+                linestyle="-.",
+                linewidth=1.8,
+                label=f"Phase 1/2 Border Overfit ({PHASE1_DIAGNOSTIC_WORST_FOCUS_RATIO:.2f}x = 83% bord)",
+            )
+            ax_r.axhspan(1.0, 2.4, color="#2ca02c", alpha=0.07)
+            ax_r.axhspan(0.0, 1.0, color="#d62728", alpha=0.07)
+
+            tags_order = list(dict.fromkeys(all_evo["model_tag"].astype(str).tolist()))
+            tag_colors = ["#1f77b4", "#ff7f0e", "#2ca02c", "#9467bd", "#8c564b", "#e377c2"]
+            t_cmap = {t: tag_colors[i % len(tag_colors)] for i, t in enumerate(tags_order)}
+
             for (tag, stage), grp in all_evo.groupby(["model_tag", "stage"], sort=False):
-                ys = [
-                    float(grp[grp["layer"] == l]["cam_bord_pct_mean"].iloc[0])
+                ys_b = [
+                    float(grp[grp["layer"] == l][col_b].iloc[0])
                     if not grp[grp["layer"] == l].empty
                     else float("nan")
                     for l in layers
                 ]
+                if has_face:
+                    ys_r = [
+                        float(grp[grp["layer"] == l]["face_focus_ratio_mean"].iloc[0])
+                        if not grp[grp["layer"] == l].empty
+                        else float("nan")
+                        for l in layers
+                    ]
+                else:
+                    ys_r = [_focus_ratio_from_border_pct(v, unif_58) for v in ys_b]
+
                 is_f = str(stage) == "frozen_before"
-                ax.plot(
+                short_tag = (
+                    str(tag)
+                    .replace("clip_vit_l14_full_gend_", "CLIP ")
+                    .replace("dinov2_vit_l14_full_gend_", "DINOv2 ")
+                    .replace("warping_to_latent", "w2l")
+                    .replace("latent_to_warping", "l2w")
+                )
+                lbl = f"{short_tag} ({'Frozen' if is_f else 'GenD'})"
+                ax_b.plot(
                     x,
-                    ys,
+                    ys_b,
                     marker="s" if is_f else "o",
                     linestyle="--" if is_f else "-",
-                    linewidth=1.7 if is_f else 2.3,
-                    label=f"{tag} ({'Frozen Before' if is_f else 'GenD After'})",
+                    linewidth=1.5 if is_f else 2.3,
+                    alpha=0.65 if is_f else 0.98,
+                    color=t_cmap[str(tag)],
+                    label=lbl,
                 )
-            ax.set_xticks(x)
-            ax.set_xticklabels([f"L{l}" for l in layers])
-            ax.set_xlabel("Strategic ViT-L/14 Transformer Layer Depth")
-            ax.set_ylabel("Peripheral Border Energy CAM_bord_% (Lower = Stronger Facial Focus)")
-            ax.set_title("Strategic Layer Evolution (L6 -> L24): Facial Focus vs. Background Border Energy", fontweight="bold")
-            ax.set_ylim(0.0, 100.0)
-            ax.grid(True, linestyle="--", alpha=0.35)
-            ax.legend(fontsize=8)
-            fig.tight_layout()
+                ax_r.plot(
+                    x,
+                    ys_r,
+                    marker="s" if is_f else "o",
+                    linestyle="--" if is_f else "-",
+                    linewidth=1.5 if is_f else 2.3,
+                    alpha=0.65 if is_f else 0.98,
+                    color=t_cmap[str(tag)],
+                    label=lbl,
+                )
+
+            box_lbl = "Face-Aligned Box" if has_face else "Legacy 58% Box (note: face_crop 1.3x)"
+            ax_b.set_title(f"1. Patch-CAM Border % ({box_lbl})", fontsize=10.2, fontweight="bold")
+            ax_b.set_xticks(x)
+            ax_b.set_xticklabels([f"L{l}" for l in layers])
+            ax_b.set_xlabel("Strategic ViT Layer Depth")
+            ax_b.set_ylabel("Peripheral Border Energy CAM_bord_%")
+            ax_b.set_ylim(20.0, 95.0)
+            ax_b.text(
+                0.02,
+                0.96,
+                f"Dotted line = Uniform map ({unif_ref:.1f}%)\nGreen < Uniform (face focus) | Red > Uniform (border)",
+                transform=ax_b.transAxes,
+                ha="left",
+                va="top",
+                fontsize=7.6,
+                color="#333333",
+                bbox={"boxstyle": "round,pad=0.25", "facecolor": "white", "edgecolor": "#cccccc", "alpha": 0.9},
+            )
+            ax_b.grid(True, linestyle="--", alpha=0.35)
+
+            ax_r.set_title("2. Area-Normalized Facial Focus Ratio (C/B)", fontsize=10.2, fontweight="bold")
+            ax_r.set_xticks(x)
+            ax_r.set_xticklabels([f"L{l}" for l in layers])
+            ax_r.set_xlabel("Strategic ViT Layer Depth")
+            ax_r.set_ylabel("Center / Border Energy Density Ratio (C/B)")
+            ax_r.set_ylim(0.0, 2.2)
+            ax_r.grid(True, linestyle="--", alpha=0.35)
+
+            handles_r, labels_r = ax_r.get_legend_handles_labels()
+            fig.legend(
+                handles_r,
+                labels_r,
+                loc="lower center",
+                ncol=4,
+                fontsize=7.8,
+                framealpha=0.95,
+                bbox_to_anchor=(0.5, 0.01),
+            )
+            fig.suptitle(
+                "Patch-CAM Spatial Evolution (L6 -> L24): Border Energy vs. Uniform & Facial Focus Ratio (C/B) vs. Phase 1/2",
+                fontsize=11.0,
+                fontweight="bold",
+                y=0.98,
+            )
+            fig.tight_layout(rect=[0.0, 0.13, 1.0, 0.93])
             p3 = out_dir / "fig03_patch_cam_layer_evolution_border_energy.png"
             fig.savefig(p3, dpi=150)
             plt.close(fig)
             saved.append(p3)
 
-    # --- Fig 04: Per-Generator D-EER (%) Bar Chart vs Effort (BIOSIG 2026) ---
-    per_gen = paper_df[paper_df["comparison_scope"] == "per_generator"].copy() if not paper_df.empty else pd.DataFrame()
+    # ------------------------------------------------------------------
+    # Fig 04: Honest Per-Generator D-EER (%) — Full 6/6 Models + Cross-Family Panel
+    # ------------------------------------------------------------------
+    per_gen = (
+        paper_df[paper_df["comparison_scope"] == "per_generator"].copy()
+        if not paper_df.empty
+        else pd.DataFrame()
+    )
     if not per_gen.empty:
-        # Exclude DeiTFake (~40% EER) from the zoomed chart so 0-10% precision is crystal-clear
         zoomed = per_gen[~per_gen["method"].astype(str).str.contains("DeiTFake")].copy()
-        series_keys = list(dict.fromkeys(
-            (str(r.method), str(r.backbone)) for r in zoomed.itertuples(index=False)
-        ))
-        if series_keys:
+        full_series: list[tuple[str, str, str]] = []
+        partial_cf_series: list[tuple[str, str, str]] = []
+
+        for (src, meth, bb), grp in zoomed.groupby(["source", "method", "backbone"], sort=False):
+            n_cov = grp["generator"].nunique()
+            if n_cov >= 5:
+                full_series.append((str(src), str(meth), str(bb)))
+            elif "cross_family" in str(meth):
+                if "Val-Tuned" not in str(meth):
+                    partial_cf_series.append((str(src), str(meth), str(bb)))
+
+        has_cf_panel = len(partial_cf_series) > 0
+        if has_cf_panel:
+            fig, (ax_main, ax_cf) = plt.subplots(
+                1, 2, figsize=(14.0, 5.8), gridspec_kw={"width_ratios": [2.35, 1.0]}
+            )
+        else:
+            fig, ax_main = plt.subplots(figsize=(12.0, 5.6))
+            ax_cf = None
+
+        if full_series:
             x = np.arange(len(CANONICAL_GENERATORS))
-            n_s = len(series_keys)
-            width = min(0.8 / max(1, n_s), 0.18)
-            fig, ax = plt.subplots(figsize=(11.5, 5.2))
-            for idx_s, (meth, bb) in enumerate(series_keys):
-                sub = zoomed[(zoomed["method"] == meth) & (zoomed["backbone"] == bb)]
+            n_s = len(full_series)
+            width = min(0.82 / max(1, n_s), 0.18)
+            for idx_s, (src, meth, bb) in enumerate(full_series):
+                sub = zoomed[(zoomed["source"] == src) & (zoomed["method"] == meth) & (zoomed["backbone"] == bb)]
                 g_map = {str(r.generator): float(r.D_EER_pct) for r in sub.itertuples(index=False)}
                 vals = [g_map.get(g, 0.0) for g in CANONICAL_GENERATORS]
                 mask_present = [g in g_map for g in CANONICAL_GENERATORS]
                 offset = (idx_s - (n_s - 1) / 2.0) * width
-                bars = ax.bar(
+                is_paper = "BIOSIG" in src
+                bars = ax_main.bar(
                     x + offset,
                     vals,
-                    width=width * 0.92,
-                    label=f"{meth} ({bb})",
-                    alpha=0.9,
+                    width=width * 0.90,
+                    label=f"{_short_series_label(meth)} ({_short_series_label(bb)})",
+                    alpha=0.88 if not is_paper else 0.72,
+                    hatch="//" if is_paper else None,
+                    edgecolor="#222222",
+                    linewidth=0.6,
                 )
                 for bar, v, ok in zip(bars, vals, mask_present):
                     if ok:
-                        ax.text(
+                        ax_main.text(
                             bar.get_x() + bar.get_width() / 2.0,
-                            v + 0.12,
+                            v + 0.14,
                             f"{v:.2f}",
                             ha="center",
                             va="bottom",
                             fontsize=6.8,
                             rotation=90,
                         )
-            ax.set_xticks(x)
-            ax.set_xticklabels(list(CANONICAL_GENERATORS), fontsize=9.5)
-            ax.set_ylabel("Detection Equal Error Rate — D-EER (%) (Lower is Better)")
-            ax.set_title("Per-Generator Unseen D-EER (%): Effort (BIOSIG 2026) vs. Ours Across All 6 HQReenact Generators", fontweight="bold")
-            ax.grid(True, axis="y", linestyle="--", alpha=0.35)
-            ax.legend(fontsize=7.8, ncol=2)
-            fig.tight_layout()
-            p4 = out_dir / "fig04_per_generator_eer_vs_hqreenact_paper.png"
-            fig.savefig(p4, dpi=150)
-            plt.close(fig)
-            saved.append(p4)
+            max_main = float(zoomed[zoomed["method"].isin([m for _, m, _ in full_series])]["D_EER_pct"].max())
+            ax_main.set_ylim(0.0, max(9.0, max_main * 1.22))
+            ax_main.set_xticks(x)
+            ax_main.set_xticklabels(list(CANONICAL_GENERATORS), fontsize=9.3)
+            ax_main.set_ylabel("D-EER (%) — Lower is Better")
+            ax_main.set_title("A. Full 6-Generator Models (Paper Zero-Shot vs. Step 2 Unseen)", fontsize=10.2, fontweight="bold")
+            ax_main.grid(True, axis="y", linestyle="--", alpha=0.35)
+            ax_main.legend(
+                loc="upper center",
+                bbox_to_anchor=(0.5, -0.12),
+                ncol=2,
+                fontsize=7.8,
+                framealpha=0.95,
+            )
+
+        if has_cf_panel and ax_cf is not None:
+            cf_labels = ["HyperReenact\n(w2l, n=300)", "4-Warp Pooled\n(l2w, n=1200)"]
+            x_cf = np.arange(2)
+            n_cf = len(partial_cf_series)
+            w_cf = min(0.75 / max(1, n_cf), 0.24)
+            cf_max = 2.0
+            for idx_c, (src, meth, bb) in enumerate(partial_cf_series):
+                sub = zoomed[(zoomed["source"] == src) & (zoomed["method"] == meth) & (zoomed["backbone"] == bb)]
+                hr_val = float(sub[sub["generator"] == "HyperReenact"]["D_EER_pct"].iloc[0]) if not sub[sub["generator"] == "HyperReenact"].empty else 0.0
+                l2w_val = _lookup_pooled_l2w_eer(data, src, meth, bb)
+                vals_c = [hr_val, l2w_val if np.isfinite(l2w_val) else 0.0]
+                cf_max = max(cf_max, max(vals_c))
+                offset = (idx_c - (n_cf - 1) / 2.0) * w_cf
+                short_l = f"{_short_series_label(meth.replace(' (cross_family)', ''))} ({_short_series_label(bb)})"
+                bars_c = ax_cf.bar(
+                    x_cf + offset,
+                    vals_c,
+                    width=w_cf * 0.90,
+                    label=short_l,
+                    alpha=0.90,
+                    edgecolor="#222222",
+                    linewidth=0.6,
+                )
+                for bar, v in zip(bars_c, vals_c):
+                    ax_cf.text(
+                        bar.get_x() + bar.get_width() / 2.0,
+                        v + 0.18,
+                        f"{v:.2f}",
+                        ha="center",
+                        va="bottom",
+                        fontsize=7.3,
+                        rotation=90,
+                    )
+            ax_cf.set_ylim(0.0, max(12.5, cf_max * 1.22))
+            ax_cf.set_xticks(x_cf)
+            ax_cf.set_xticklabels(cf_labels, fontsize=8.8)
+            ax_cf.set_title("B. Cross-Family GenD & Ensemble\n(Partial Coverage: 2 Folds)", fontsize=10.2, fontweight="bold")
+            ax_cf.grid(True, axis="y", linestyle="--", alpha=0.35)
+            ax_cf.legend(
+                loc="upper center",
+                bbox_to_anchor=(0.5, -0.14),
+                ncol=1,
+                fontsize=7.5,
+                framealpha=0.95,
+            )
+
+        fig.suptitle(
+            "Per-Generator Unseen D-EER (%): Effort (BIOSIG 2026) vs. Ours (Coverage Explicitly Separated)",
+            fontsize=11.3,
+            fontweight="bold",
+            y=0.98,
+        )
+        fig.tight_layout(rect=[0.0, 0.08, 1.0, 0.93])
+        p4 = out_dir / "fig04_per_generator_eer_vs_hqreenact_paper.png"
+        fig.savefig(p4, dpi=150)
+        plt.close(fig)
+        saved.append(p4)
 
     return saved
 
@@ -1230,6 +2267,7 @@ def build_final_scoreboard(
     if save_plots:
         saved_plots = save_final_scoreboard_figures(
             out_dir=out_p,
+            data=data,
             master_df=master_df,
             paper_df=paper_df,
             deg_df=deg_df,
@@ -1238,6 +2276,7 @@ def build_final_scoreboard(
         )
 
     md_text = render_final_scoreboard_markdown(
+        data=data,
         master_df=master_df,
         paper_df=paper_df,
         deg_df=deg_df,
@@ -1268,7 +2307,7 @@ def build_final_scoreboard(
 
 def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(
-        description="Step 5: Build final cross-generator master scoreboard, HQReenact BIOSIG 2026 comparison & figures."
+        description="Step 5: Build final cross-generator master scoreboard, tiered HQReenact BIOSIG 2026 comparison & figures."
     )
     parser.add_argument(
         "--config",
@@ -1307,7 +2346,7 @@ def main(argv: list[str] | None = None) -> None:
         save_plots=(not args.no_plots),
     )
     arts = res["artifacts"]
-    print(f"[Step 5 OK] Built final cross-generator scoreboard & HQReenact BIOSIG 2026 benchmark -> {out_dir}")
+    print(f"[Step 5 OK] Built final cross-generator scoreboard & tiered HQReenact BIOSIG 2026 benchmark -> {out_dir}")
     print(f"  - Master scoreboard CSV : {arts['master_csv']} ({len(res['master_df'])} rows)")
     print(f"  - Paper comparison CSV  : {arts['paper_comparison_csv']} ({len(res['paper_df'])} rows)")
     print(f"  - Degradation CSV       : {arts['degradation_csv']} ({len(res['degradation_df'])} rows)")
