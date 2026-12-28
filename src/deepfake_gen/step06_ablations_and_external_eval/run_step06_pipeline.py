@@ -14,6 +14,7 @@ Execution order:
 from __future__ import annotations
 
 import argparse
+import os
 import subprocess
 import sys
 import time
@@ -155,8 +156,10 @@ def build_step06_commands(
             cmd_ext.extend(["--external-manifest", str(args.external_manifest)])
         steps.append((f"Step 6.3 — Tier 5 External Cross-Dataset Eval ({getattr(args, 'external_preset', 'df40_val_hf')})", cmd_ext))
 
-    # [6] Patch-CAM comparison on Step 6 LoRA Q/V vs FFT checkpoints (GPU)
-    if (not args.cpu_only) and (not getattr(args, "skip_patch_cam", False)):
+    # [6] Patch-CAM comparison on Step 6 LoRA Q/V checkpoints (GPU; skip if ablations skipped & none exist)
+    lora_ckpt_root = out_root / "ablations" / "checkpoints" / "O1_lora_qv_gend"
+    can_run_pc = (not getattr(args, "skip_ablations", False)) or lora_ckpt_root.is_dir()
+    if (not args.cpu_only) and (not getattr(args, "skip_patch_cam", False)) and can_run_pc:
         cmd_pc = [
             py, "-m", _STEP6_MODS["patchcam"],
             "--runs-dir", (out_root / "ablations" / "checkpoints").as_posix(),
@@ -259,20 +262,34 @@ def main(argv: list[str] | None = None) -> None:
     print("STEP 6 PIPELINE — CONTROLLED ABLATIONS, BIOSIG CLASSIFIERS & TIER 5 EXTERNAL EVAL")
     print("=" * 80)
     print(f"Runtime : {'Colab' if env['in_colab'] else 'Local'} | CUDA={env['cuda_available']} | cpu_only={args.cpu_only}")
+    env_sub = {**os.environ, "PYTHONUNBUFFERED": "1"}
     steps, outputs = build_step06_commands(args)
     t0 = time.perf_counter()
     for i, (label, cmd) in enumerate(steps, start=1):
-        print(f"\n>>> [{i}/{len(steps)}] {label}")
-        print(f"    Command: {' '.join(cmd)}")
+        print(f"\n>>> [{i}/{len(steps)}] {label}", flush=True)
+        print(f"    Command: {' '.join(cmd)}", flush=True)
         if args.dry_run:
             continue
         ts = time.perf_counter()
-        subprocess.run(cmd, check=True)
-        print(f"<<< [{i}/{len(steps)}] Finished in {time.perf_counter() - ts:.2f}s")
+        proc = subprocess.Popen(
+            cmd,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
+            bufsize=1,
+            env=env_sub,
+        )
+        assert proc.stdout is not None
+        for line in proc.stdout:
+            print(line, end="", flush=True)
+        rc = proc.wait()
+        if rc != 0:
+            raise subprocess.CalledProcessError(rc, cmd)
+        print(f"<<< [{i}/{len(steps)}] Finished in {time.perf_counter() - ts:.2f}s", flush=True)
     if args.dry_run:
-        print("\n[DRY RUN] No sub-commands were executed.")
+        print("\n[DRY RUN] No sub-commands were executed.", flush=True)
     else:
-        print(f"\n[STEP 6 COMPLETE] Succeeded in {time.perf_counter() - t0:.2f}s -> {outputs['report_md']}")
+        print(f"\n[STEP 6 COMPLETE] Succeeded in {time.perf_counter() - t0:.2f}s -> {outputs['report_md']}", flush=True)
 
 
 if __name__ == "__main__":

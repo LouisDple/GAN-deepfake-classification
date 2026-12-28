@@ -99,7 +99,7 @@ controlled_ablations:
       ablation: "linear_probe"
       face_crop: true
       use_augmentations: true
-      logit_scale_init: 10.0
+      logit_scale_init: null
       description: "Isolates pure effect of face_crop 1.3x + augmentations on frozen ViT"
     - id: "A3_ln_ce_only"
       ablation: "ln_ce_only"
@@ -123,7 +123,7 @@ controlled_ablations:
       ablation: "fft_neg_control"
       face_crop: true
       use_augmentations: true
-      logit_scale_init: 10.0
+      logit_scale_init: null
       description: "Full fine-tuning negative control testing cross-generator sink-class overfitting"
   seed: 42
 

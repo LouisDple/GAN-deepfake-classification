@@ -743,16 +743,23 @@ def save_lightweight_checkpoint(
     metadata: dict[str, Any],
     optimizer_state: dict[str, Any] | None = None,
     scheduler_state: dict[str, Any] | None = None,
+    cast_fp16: bool = False,
 ) -> Path:
     """Save ONLY trainable LN + linear head weights (< 1 MB) plus metadata atomically."""
     out_path = Path(path)
     out_path.parent.mkdir(parents=True, exist_ok=True)
 
     use_torch = HAS_TORCH and isinstance(model, nn.Module)
+    trainable_sd = model.get_trainable_state_dict()
+    if use_torch and cast_fp16:
+        trainable_sd = {
+            k: (v.half() if isinstance(v, torch.Tensor) and v.is_floating_point() else v)
+            for k, v in trainable_sd.items()
+        }
     payload: dict[str, Any] = {
         "format_version": _CHECKPOINT_FORMAT_VERSION,
         "backend": "torch" if use_torch else "numpy_pickle",
-        "trainable_state_dict": model.get_trainable_state_dict(),
+        "trainable_state_dict": trainable_sd,
         "metadata": dict(metadata),
         "parameter_summary": model.parameter_summary(),
         "optimizer_state": optimizer_state,

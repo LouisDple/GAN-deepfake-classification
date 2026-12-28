@@ -301,15 +301,41 @@ def run_biosig_exact_classifiers(
     datasets_config: str | Path = "configs/datasets.yaml",
     real_policy: Literal["matched_attack", "all_split"] = "matched_attack",
     evaluate_in_domain: bool = True,
+    resume: bool = True,
     seed: int = 42,
 ) -> dict[str, Any]:
     """Fit & evaluate exact BIOSIG 2026 RBF-SVC / RF-1000T (+ export Step 2 LP & kNN) on cached features."""
     seed_everything(seed)
+    out_dir = Path(output_dir)
+    models_dir = out_dir / "biosig_models"
+    p_cf = out_dir / "biosig_classifiers_cross_family_results.csv"
+    p_deg = out_dir / "biosig_classifiers_degradation_robustness.csv"
+    p_indom = out_dir / "biosig_classifiers_in_domain_results.csv"
+    p_json = out_dir / "biosig_classifiers_summary.json"
+
+    if (
+        resume
+        and p_cf.is_file()
+        and p_deg.is_file()
+        and p_indom.is_file()
+        and p_json.is_file()
+        and len(list(models_dir.glob("*.joblib"))) >= len(backbones) * 2 * 4
+    ):
+        print(
+            f"[Step 6.1 BIOSIG RESUME] Reusing already-fitted BIOSIG/Ojha models in {out_dir} "
+            "(pass --no-resume to refit).",
+            flush=True,
+        )
+        return {
+            "cross_family_df": pd.read_csv(p_cf),
+            "degradation_df": pd.read_csv(p_deg),
+            "in_domain_df": pd.read_csv(p_indom),
+            "summary": json.loads(p_json.read_text(encoding="utf-8")),
+        }
+
     df = manifest if isinstance(manifest, pd.DataFrame) else load_manifest(manifest)
     y_all = df["label"].to_numpy(dtype=np.int64)
     feat_root = Path(features_dir)
-    out_dir = Path(output_dir)
-    models_dir = out_dir / "biosig_models"
     models_dir.mkdir(parents=True, exist_ok=True)
 
     cf_folds = get_protocol_folds("cross_family", config_path=datasets_config)
@@ -809,7 +835,7 @@ def train_and_eval_naive_cnn_protocol(
                     steps = 0
                     for batch in loader:
                         imgs = batch["image"].to(device=dev, non_blocking=dev.startswith("cuda"))
-                        lbls = batch["label"].to(device=dev, non_blocking=dev.startswith("cuda"))
+                        lbls = batch["label"].long().to(device=dev, non_blocking=dev.startswith("cuda"))
                         optimizer.zero_grad(set_to_none=True)
                         with (
                             torch.amp.autocast(device_type="cuda", dtype=amp_dtype, enabled=True)
@@ -817,7 +843,7 @@ def train_and_eval_naive_cnn_protocol(
                             else contextlib.nullcontext()
                         ):
                             logits = model(imgs)
-                            loss = F.cross_entropy(logits, lbls)
+                            loss = F.cross_entropy(logits.float(), lbls)
                         loss.backward()
                         optimizer.step()
                         steps += 1
@@ -826,7 +852,13 @@ def train_and_eval_naive_cnn_protocol(
                     y_va, s_va = _predict_cnn_scores(model, val_df, root_dir, image_size, "clean", batch_size, precision)
                     v_eer, v_thr = calibrate_eer_threshold(y_va, s_va)
                     v_m = compute_detection_metrics(y_va, s_va, threshold=v_thr)
-                    if float(v_m["AUROC"]) >= best_val_auroc:
+                    is_best = float(v_m["AUROC"]) >= best_val_auroc
+                    print(
+                        f"  [Naive CNN {arch} | {fold.fold_name}] Epoch {ep:02d}/{eff_epochs:02d} | "
+                        f"val_AUROC={float(v_m['AUROC']):.4f} | val_D-EER={float(v_eer):.2f}%{' *BEST*' if is_best else ''}",
+                        flush=True,
+                    )
+                    if is_best:
                         best_val_auroc = float(v_m["AUROC"])
                         best_val_eer = float(v_eer)
                         thr_val = float(v_thr)
@@ -964,6 +996,7 @@ def main(argv: list[str] | None = None) -> None:
             rf_n_estimators=int(args.rf_estimators if args.rf_estimators is not None else bio_cfg.get("rf_n_estimators", 1000)),
             knn_k=int(bio_cfg.get("knn_k", 9)),
             degradations=bio_cfg.get("degradations", DEFAULT_DEGRADATIONS),
+            resume=(not args.no_resume),
             seed=args.seed,
         )
         print(

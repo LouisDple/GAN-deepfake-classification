@@ -136,6 +136,36 @@ DEFAULT_DEGRADATIONS: tuple[str, ...] = (
 # ==============================================================================
 
 
+class LoRALinear(_BaseModule):  # type: ignore[misc]
+    """Wraps a single ``nn.Linear(in_f, out_f)`` projection (HF CLIP/DINOv2 Q or V) with LoRA."""
+
+    def __init__(
+        self,
+        base_linear: Any,
+        rank: int = 4,
+        alpha: float = 8.0,
+        dropout: float = 0.05,
+    ) -> None:
+        super().__init__()
+        self.base = base_linear
+        for p in self.base.parameters():
+            p.requires_grad = False
+        in_f = int(base_linear.in_features)
+        out_f = int(base_linear.out_features)
+        self.rank = int(rank)
+        self.scaling = float(alpha) / max(1, self.rank)
+        self.drop = nn.Dropout(p=float(dropout)) if dropout > 0.0 else nn.Identity()
+        self.lora_a = nn.Parameter(torch.empty(self.rank, in_f))
+        self.lora_b = nn.Parameter(torch.zeros(out_f, self.rank))
+        nn.init.kaiming_uniform_(self.lora_a, a=math.sqrt(5.0))
+
+    def forward(self, x: Any) -> Any:
+        base_out = self.base(x)
+        x_d = self.drop(x).to(dtype=self.lora_a.dtype)
+        delta = F.linear(F.linear(x_d, self.lora_a), self.lora_b) * self.scaling
+        return base_out + delta.to(dtype=base_out.dtype)
+
+
 class LoRAQKVLinear(_BaseModule):  # type: ignore[misc]
     """Wraps a fused ``nn.Linear(D, 3*D)`` QKV projection (timm DINOv2) with LoRA on Q & V."""
 
@@ -206,45 +236,56 @@ class LoRAMultiheadAttention(_BaseModule):  # type: ignore[misc]
     def forward(
         self,
         query: Any,
-        key: Any,
-        value: Any,
+        key: Any = None,
+        value: Any = None,
         key_padding_mask: Any = None,
         need_weights: bool = True,
         attn_mask: Any = None,
         average_attn_weights: bool = True,
         is_causal: bool = False,
+        **kwargs: Any,
     ) -> tuple[Any, Any]:
-        q, k, v = query, key, value
+        del kwargs
+        q = query
+        k = query if key is None else key
+        v = query if value is None else value
         if self.batch_first:
             q = q.transpose(1, 0)
             k = k.transpose(1, 0)
             v = v.transpose(1, 0)
 
-        w_base = self.base.in_proj_weight
-        dq = (self.lora_b_q @ self.lora_a_q) * self.scaling
-        dv = (self.lora_b_v @ self.lora_a_v) * self.scaling
+        target_dtype = q.dtype
+        target_dev = q.device
+        w_base = self.base.in_proj_weight.to(device=target_dev, dtype=target_dtype)
+        dq = (self.lora_b_q.to(target_dtype) @ self.lora_a_q.to(target_dtype)) * self.scaling
+        dv = (self.lora_b_v.to(target_dtype) @ self.lora_a_v.to(target_dtype)) * self.scaling
         zeros_k = torch.zeros_like(dq)
-        delta_w = torch.cat([dq, zeros_k, dv], dim=0).to(dtype=w_base.dtype, device=w_base.device)
+        delta_w = torch.cat([dq, zeros_k, dv], dim=0).to(device=target_dev, dtype=target_dtype)
         w_eff = w_base + delta_w
+
+        in_bias = self.base.in_proj_bias.to(device=target_dev, dtype=target_dtype) if self.base.in_proj_bias is not None else None
+        out_w = self.base.out_proj.weight.to(device=target_dev, dtype=target_dtype)
+        out_b = self.base.out_proj.bias.to(device=target_dev, dtype=target_dtype) if self.base.out_proj.bias is not None else None
+        eff_mask = attn_mask.to(device=target_dev, dtype=target_dtype) if (attn_mask is not None and attn_mask.is_floating_point()) else attn_mask
 
         out, weights = F.multi_head_attention_forward(
             query=q,
-            key=k,
-            value=v,
+            key=k.to(dtype=target_dtype),
+            value=v.to(dtype=target_dtype),
             embed_dim_to_check=self.embed_dim,
             num_heads=self.num_heads,
             in_proj_weight=w_eff,
-            in_proj_bias=self.base.in_proj_bias,
+            in_proj_bias=in_bias,
             bias_k=self.base.bias_k,
             bias_v=self.base.bias_v,
             add_zero_attn=self.base.add_zero_attn,
             dropout_p=self.dropout if self.training else 0.0,
-            out_proj_weight=self.base.out_proj.weight,
-            out_proj_bias=self.base.out_proj.bias,
+            out_proj_weight=out_w,
+            out_proj_bias=out_b,
             training=self.training,
             key_padding_mask=key_padding_mask,
             need_weights=need_weights,
-            attn_mask=attn_mask,
+            attn_mask=eff_mask,
             average_attn_weights=average_attn_weights,
             is_causal=is_causal,
         )
@@ -261,7 +302,8 @@ def inject_lora_qv_into_backbone(
 ) -> int:
     """Inject LoRA Q/V adapters into every ViT transformer block of a ``VisionBackboneWrapper``."""
     backbone_wrapper.freeze_all()
-    model = backbone_wrapper.model
+    # VisionBackboneWrapper exposes `.encoder` (fall back to `.model` only for generic mocks).
+    model = getattr(backbone_wrapper, "encoder", getattr(backbone_wrapper, "model", backbone_wrapper))
     n_injected = 0
 
     # 1) timm-style ViT blocks (`blocks[i].attn.qkv`)
@@ -281,6 +323,24 @@ def inject_lora_qv_into_backbone(
                 n_injected += 1
             elif attn is not None and hasattr(attn, "qkv") and isinstance(attn.qkv, nn.Linear):
                 attn.qkv = LoRAQKVLinear(attn.qkv, rank=rank, alpha=alpha, dropout=dropout)
+                n_injected += 1
+
+    # 3) HuggingFace CLIP (`vision_model.encoder.layers[i].self_attn.{q_proj,v_proj}`)
+    if n_injected == 0 and hasattr(model, "vision_model") and hasattr(model.vision_model, "encoder"):
+        for layer in model.vision_model.encoder.layers:
+            sa = getattr(layer, "self_attn", None)
+            if sa is not None and isinstance(getattr(sa, "q_proj", None), nn.Linear) and isinstance(getattr(sa, "v_proj", None), nn.Linear):
+                sa.q_proj = LoRALinear(sa.q_proj, rank=rank, alpha=alpha, dropout=dropout)
+                sa.v_proj = LoRALinear(sa.v_proj, rank=rank, alpha=alpha, dropout=dropout)
+                n_injected += 1
+
+    # 4) HuggingFace DINOv2 (`encoder.layer[i].attention.attention.{query,value}`)
+    if n_injected == 0 and hasattr(model, "encoder") and hasattr(model.encoder, "layer"):
+        for layer in model.encoder.layer:
+            sa = getattr(getattr(layer, "attention", None), "attention", None)
+            if sa is not None and isinstance(getattr(sa, "query", None), nn.Linear) and isinstance(getattr(sa, "value", None), nn.Linear):
+                sa.query = LoRALinear(sa.query, rank=rank, alpha=alpha, dropout=dropout)
+                sa.value = LoRALinear(sa.value, rank=rank, alpha=alpha, dropout=dropout)
                 n_injected += 1
 
     if n_injected == 0:
@@ -333,9 +393,8 @@ class LoRAAttentionGenDClassifier(_BaseModule):  # type: ignore[misc]
         return float(torch.clamp(self.log_logit_scale.detach().float().exp(), 1.0, 50.0).item())
 
     def set_gradient_checkpointing(self, enabled: bool = True) -> bool:
-        inner = getattr(self.backbone, "model", None)
-        if inner is not None and hasattr(inner, "set_grad_checkpointing"):
-            inner.set_grad_checkpointing(bool(enabled))
+        if hasattr(self.backbone, "set_gradient_checkpointing"):
+            self.backbone.set_gradient_checkpointing(bool(enabled))
             return True
         return False
 
@@ -568,6 +627,7 @@ def build_lora_gend_model(
             rank=rank, alpha=alpha, logit_scale_init=logit_scale_init, seed=seed
         )
     bb = load_vision_backbone(backbone_name, device=device, pretrained=pretrained)
+    target_dev = next(bb.parameters()).device
     model = LoRAAttentionGenDClassifier(
         backbone=bb,
         num_classes=2,
@@ -577,7 +637,7 @@ def build_lora_gend_model(
         l2_normalize=True,
         logit_scale_init=logit_scale_init,
     )
-    return model.to(bb.device)
+    return model.to(target_dev)
 
 
 def _eval_lora_scores(
@@ -789,13 +849,13 @@ def train_and_eval_lora_gend_fold(
             )
             for ep in range(1, eff_epochs + 1):
                 model.train()
-                lr_ep = scheduler.lr_at(ep - 1)
+                lr_ep = scheduler.lr_at_epoch(ep - 1)
                 for pg in optimizer.param_groups:
                     pg["lr"] = lr_ep
                 steps = 0
                 for batch in loader:
                     imgs = batch["image"].to(device=dev, non_blocking=dev.startswith("cuda"))
-                    lbls = batch["label"].to(device=dev, non_blocking=dev.startswith("cuda"))
+                    lbls = batch["label"].long().to(device=dev, non_blocking=dev.startswith("cuda"))
                     optimizer.zero_grad(set_to_none=True)
                     with (
                         torch.amp.autocast(device_type="cuda", dtype=amp_dtype, enabled=True)
@@ -812,7 +872,13 @@ def train_and_eval_lora_gend_fold(
                 y_va, s_va = _eval_lora_scores(model, val_df, root_dir, spec, spec.image_size, face_crop, crop_margin, "clean", 64, precision)
                 v_eer, v_thr = calibrate_eer_threshold(y_va, s_va)
                 v_m = compute_detection_metrics(y_va, s_va, threshold=v_thr)
-                if float(v_m["AUROC"]) >= best_val_auroc:
+                is_best = float(v_m["AUROC"]) >= best_val_auroc
+                print(
+                    f"  [LoRA Q/V r={rank} | {fold.fold_name}] Epoch {ep:02d}/{eff_epochs:02d} | "
+                    f"lr={lr_ep:.2e} | val_AUROC={float(v_m['AUROC']):.4f} | val_D-EER={float(v_eer):.2f}%{' *BEST*' if is_best else ''}",
+                    flush=True,
+                )
+                if is_best:
                     best_val_auroc = float(v_m["AUROC"])
                     best_val_eer = float(v_eer)
                     thr_val = float(v_thr)
@@ -909,11 +975,11 @@ def run_controlled_ablation_ladder(
     out_dir.mkdir(parents=True, exist_ok=True)
 
     default_ladder = [
-        {"id": "A2_frozen_lp_crop_aug", "ablation": "linear_probe", "face_crop": True, "use_augmentations": True, "logit_scale_init": 10.0, "setup": "A2: Frozen LP (face_crop + aug)"},
+        {"id": "A2_frozen_lp_crop_aug", "ablation": "linear_probe", "face_crop": True, "use_augmentations": True, "logit_scale_init": None, "setup": "A2: Frozen LP (face_crop + aug)"},
         {"id": "A3_ln_ce_only", "ablation": "ln_ce_only", "face_crop": True, "use_augmentations": True, "logit_scale_init": None, "setup": "A3: LN-Only + CE (no L2/UA)"},
         {"id": "A4_full_gend_raw", "ablation": "full_gend", "face_crop": False, "use_augmentations": False, "logit_scale_init": 10.0, "setup": "A4-raw: Full GenD (raw 256, no aug)"},
         {"id": "O1_lora_qv_gend", "ablation": "lora_qv", "face_crop": True, "use_augmentations": True, "logit_scale_init": 10.0, "setup": f"O1: LoRA Q/V (r={lora_rank}) + L2+UA"},
-        {"id": "NC_fft_neg_control", "ablation": "fft_neg_control", "face_crop": True, "use_augmentations": True, "logit_scale_init": 10.0, "setup": "NC: Full Fine-Tuning (neg control)"},
+        {"id": "NC_fft_neg_control", "ablation": "fft_neg_control", "face_crop": True, "use_augmentations": True, "logit_scale_init": None, "setup": "NC: Full Fine-Tuning (neg control)"},
     ]
     if ablation_ids is not None:
         keep = set(ablation_ids)
@@ -961,7 +1027,8 @@ def run_controlled_ablation_ladder(
             else:
                 eff_ep = 1 if dry_run else (fft_epochs if abl == "fft_neg_control" else epochs)
                 eff_lr = fft_lr_max if abl == "fft_neg_control" else lr_max
-                eff_bs = min(batch_size, 32) if abl == "fft_neg_control" else batch_size
+                eff_lr_min = (fft_lr_max * 0.1) if abl == "fft_neg_control" else None
+                eff_bs = min(batch_size, 16) if abl == "fft_neg_control" else batch_size
                 t_res = train_gend_fold(
                     manifest_path=manifest,
                     output_dir=ckpt_dir,
@@ -973,6 +1040,7 @@ def run_controlled_ablation_ladder(
                     datasets_config=datasets_config,
                     epochs=eff_ep,
                     batch_size=eff_bs,
+                    lr_min=eff_lr_min,
                     lr_max=eff_lr,
                     logit_scale_init=ls_init,
                     face_crop=fc,
@@ -1017,6 +1085,8 @@ def run_controlled_ablation_ladder(
                     row["use_augmentations"] = use_aug
                     row["trainable_pct"] = trainable_pct
                     all_deg_rows.append(row)
+            if HAS_TORCH and torch.cuda.is_available():
+                torch.cuda.empty_cache()
 
     test_df = pd.DataFrame(all_test_rows)
     deg_df = pd.DataFrame(all_deg_rows)

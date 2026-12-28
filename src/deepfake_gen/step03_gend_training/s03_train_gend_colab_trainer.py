@@ -655,6 +655,8 @@ def train_gend_fold(
 
     eff_lr_min = float(lr_min if lr_min is not None else train_cfg.get("lr_min", 1e-5))
     eff_lr_max = float(lr_max if lr_max is not None else train_cfg.get("lr_max", 3e-4))
+    if eff_lr_min > eff_lr_max:
+        eff_lr_min = eff_lr_max * 0.1
     eff_warmup = int(warmup_epochs if warmup_epochs is not None else train_cfg.get("warmup_epochs", 1))
     eff_decay = int(decay_epochs if decay_epochs is not None else train_cfg.get("decay_epochs", 9))
     eff_cycles = int(cycles if cycles is not None else train_cfg.get("cycles", 2))
@@ -666,8 +668,8 @@ def train_gend_fold(
     raw_beta = float(beta_uniform if beta_uniform is not None else loss_cfg.get("beta_uniform", 0.5))
     eff_uniform_t = float(uniform_t if uniform_t is not None else loss_cfg.get("uniform_t", 2.0))
 
-    # Ablations without hyperspherical regularization force alpha=beta=0.0 cleanly.
-    if ablation in ("ln_ce_only", "linear_probe"):
+    # Ablations without hyperspherical L2 normalization force alpha=beta=0.0 cleanly.
+    if ablation in ("ln_ce_only", "linear_probe", "fft_neg_control"):
         eff_alpha = 0.0
         eff_beta = 0.0
     else:
@@ -744,10 +746,15 @@ def train_gend_fold(
 
     # Build GenD model (DummyCPUGenDModel for dummy_cpu; PyTorch GenDClassifier for ViT-L/14).
     num_classes = int(model_cfg.get("num_classes", 2))
-    raw_logit_scale = (
-        logit_scale_init if logit_scale_init is not None else model_cfg.get("logit_scale_init", None)
-    )
-    eff_logit_scale_init = float(raw_logit_scale) if raw_logit_scale is not None else None
+    # Only L2-normalized full_gend inherits cosine logit_scale_init from exp_gend_*.yaml;
+    # unnormalized ablations (ln_ce_only, linear_probe, fft_neg_control) stay at 1.0 unless explicit.
+    if ablation in ("ln_ce_only", "linear_probe", "fft_neg_control"):
+        eff_logit_scale_init = float(logit_scale_init) if logit_scale_init is not None else None
+    else:
+        raw_logit_scale = (
+            logit_scale_init if logit_scale_init is not None else model_cfg.get("logit_scale_init", None)
+        )
+        eff_logit_scale_init = float(raw_logit_scale) if raw_logit_scale is not None else None
     model = build_gend_model(
         backbone_name=backbone,
         ablation=ablation,
@@ -758,7 +765,7 @@ def train_gend_fold(
         logit_scale_init=eff_logit_scale_init,
     )
     is_dummy = _is_numpy_dummy_model(model)
-    if (not is_dummy) and precision["gradient_checkpointing"]:
+    if (not is_dummy) and (precision["gradient_checkpointing"] or ablation == "fft_neg_control"):
         model.set_gradient_checkpointing(True)
     param_summary = model.parameter_summary()
 
@@ -900,6 +907,24 @@ def train_gend_fold(
             f"[Step 3.3 RESUME] Loaded {last_ckpt_path} (epoch={resumed_from_epoch}, "
             f"best_val_AUROC={best_val_auroc:.4f}) -> continuing at epoch {start_epoch}/{target_epochs}"
         )
+    elif resume and ablation == "fft_neg_control" and best_ckpt_path.is_file() and summary_json_path.is_file():
+        try:
+            prev_sum = json.loads(summary_json_path.read_text(encoding="utf-8"))
+            if int(prev_sum.get("epochs_completed", 0)) >= target_epochs:
+                ckpt = load_lightweight_checkpoint(best_ckpt_path, map_location=precision["device"])
+                model.load_trainable_state_dict(_extract_state_dict_from_ckpt(ckpt))
+                meta = ckpt.get("metadata", {})
+                resumed_from_epoch = int(prev_sum.get("epochs_completed", target_epochs))
+                start_epoch = target_epochs + 1
+                best_val_auroc = float(meta.get("best_val_auroc", prev_sum.get("best_val_AUROC", -1.0)))
+                best_epoch = int(meta.get("best_epoch", prev_sum.get("best_epoch", resumed_from_epoch)))
+                best_thr_val = float(meta.get("best_thr_val", meta.get("thr_val", 0.0)))
+                print(
+                    f"[Step 3.3 RESUME] Completed FFT checkpoint found at {best_ckpt_path} "
+                    f"(epochs={resumed_from_epoch}, best_val_AUROC={best_val_auroc:.4f}) -> skipping retrain."
+                )
+        except Exception:
+            pass
 
     # Training loop across epochs [start_epoch .. target_epochs].
     last_completed_epoch = resumed_from_epoch
@@ -1104,13 +1129,17 @@ def train_gend_fold(
         )
 
         # Save lightweight last.pt every epoch and best_crossgen.pt on unseen val_AUROC improvement.
-        save_lightweight_checkpoint(
-            last_ckpt_path,
-            model,
-            metadata=ckpt_meta,
-            optimizer_state=opt_state,
-            scheduler_state=sched_state,
-        )
+        # For real PyTorch Full Fine-Tuning (304M params), avoid writing a 3.6GB last.pt+Adam state
+        # to Drive every epoch and store best_crossgen.pt in compact fp16 (~608MB instead of 4.8GB).
+        is_heavy_fft = (not is_dummy) and (ablation == "fft_neg_control")
+        if not is_heavy_fft:
+            save_lightweight_checkpoint(
+                last_ckpt_path,
+                model,
+                metadata=ckpt_meta,
+                optimizer_state=opt_state,
+                scheduler_state=sched_state,
+            )
         if is_best:
             save_lightweight_checkpoint(
                 best_ckpt_path,
@@ -1118,6 +1147,7 @@ def train_gend_fold(
                 metadata=ckpt_meta,
                 optimizer_state=None,
                 scheduler_state=None,
+                cast_fp16=is_heavy_fft,
             )
 
         history_rows.append(

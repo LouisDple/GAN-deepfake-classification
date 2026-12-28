@@ -156,6 +156,22 @@ def test_biosig_exact_classifiers_and_posthoc_calibration_cpu(tmp_path: Path) ->
     assert (bio_out / "biosig_classifiers_in_domain_results.csv").is_file()
     assert res["summary"]["n_saved_models"] == 16  # 2 backbones x 2 folds x 4 classifiers
 
+    # Verify resume=True cleanly reuses existing BIOSIG models without refitting
+    res_resume = run_biosig_exact_classifiers(
+        manifest=mp,
+        features_dir=feat_dir,
+        output_dir=bio_out,
+        backbones=("clip_vit_l14", "dinov2_vit_l14"),
+        subset_tag="dev",
+        svc_c_grid=(1.0,),
+        rf_n_estimators=20,
+        degradations=("clean", "jpeg_q40"),
+        evaluate_in_domain=True,
+        resume=True,
+        seed=42,
+    )
+    assert len(res_resume["cross_family_df"]) == len(res["cross_family_df"])
+
     # Test post-hoc calibration math & CPU runner
     cal_df = run_posthoc_calibration_benchmark(
         manifest=mp,
@@ -399,5 +415,41 @@ def test_step06_orchestrator_cli_warning_hygiene_and_colab_notebook() -> None:
         joined += "\n" + src
         if cell.get("cell_type") == "code":
             ast.parse(src, filename=f"colab_step06_cell_{i}.py")
-    for tok in ("data.tar.gz", "df40_val_hf", "run_step06_pipeline", "step06_ablation_and_external_report.md"):
+    for tok in ("data.tar.gz", "df40_val_hf", "run_step06_pipeline", "step06_ablation_and_external_report.md", "PYTHONUNBUFFERED"):
         assert tok in joined, f"Missing token {tok} in Step 6 Colab notebook."
+
+    # Guard against PyTorch-only VisionBackboneWrapper / scheduler API mismatches!
+    s02_src = (REPO_ROOT / "src/deepfake_gen/step06_ablations_and_external_eval/s02_controlled_ablations_lora_and_calibration.py").read_text(encoding="utf-8")
+    s03_src = (REPO_ROOT / "src/deepfake_gen/step06_ablations_and_external_eval/s03_external_dataset_builder_and_eval.py").read_text(encoding="utf-8")
+    assert "bb.device" not in s02_src and "bb.device" not in s03_src
+    assert "scheduler.lr_at(" not in s02_src
+    assert "scheduler.lr_at_epoch(" in s02_src
+    assert "backbone_wrapper.model" not in s02_src
+
+
+def test_step06_unnormalized_ablations_do_not_inherit_logit_scale_or_ua_loss(tmp_path: Path) -> None:
+    from deepfake_gen.step03_gend_training.s02_gend_layernorm_classifier import load_lightweight_checkpoint
+    from deepfake_gen.step03_gend_training.s03_train_gend_colab_trainer import train_gend_fold
+
+    mp = _make_synthetic_hq_manifest(tmp_path, n_per_class_per_attack=6)
+    for abl in ("linear_probe", "ln_ce_only", "fft_neg_control"):
+        out_dir = tmp_path / abl
+        train_gend_fold(
+            manifest_path=mp,
+            output_dir=out_dir,
+            backbone="dummy_cpu",
+            ablation=abl,
+            protocol="cross_family",
+            fold_name="warping_to_latent",
+            config_path=REPO_ROOT / "configs" / "exp_gend_clip.yaml",
+            lr_max=1e-5,
+            device="cpu",
+            dry_run=True,
+            max_steps=2,
+            seed=42,
+        )
+        pay = load_lightweight_checkpoint(out_dir / "best_crossgen.pt", map_location="cpu")
+        meta = pay["metadata"]
+        assert meta["logit_scale_init"] is None
+        assert meta["alpha_align"] == 0.0
+        assert meta["beta_uniform"] == 0.0

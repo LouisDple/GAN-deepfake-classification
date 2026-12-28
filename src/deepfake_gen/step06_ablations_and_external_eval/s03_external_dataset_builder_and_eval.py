@@ -367,7 +367,7 @@ def _extract_frozen_embeddings_for_df(
         )
 
         bb.eval()
-        dev = str(bb.device)
+        dev = str(next(bb.parameters()).device)
         loader = build_dataloader(
             ds, batch_size=max(1, batch_size), shuffle=False, paired=False, drop_last=False, num_workers=0, pin_memory=dev.startswith("cuda")
         )
@@ -381,6 +381,9 @@ def _extract_frozen_embeddings_for_df(
     feats = np.concatenate(feats_list, axis=0)
     cache_path.parent.mkdir(parents=True, exist_ok=True)
     np.save(cache_path, feats.astype(np.float16))
+    del bb
+    if HAS_TORCH and torch.cuda.is_available():
+        torch.cuda.empty_cache()
     return feats
 
 
@@ -471,6 +474,9 @@ def _predict_gend_or_lora_logits(
                 logits, _ = model(imgs)
             ys_t.append(lbls)
             lgs_t.append(logits.detach().float().cpu().numpy().astype(np.float64))
+    del model
+    if HAS_TORCH and torch.cuda.is_available():
+        torch.cuda.empty_cache()
     return np.concatenate(ys_t, axis=0), np.concatenate(lgs_t, axis=0), meta
 
 
@@ -638,7 +644,10 @@ def evaluate_all_models_on_external(
             fld = str(meta.get("fold_name", "unknown"))
             scores_ext = logits_to_fake_scores(logits_ext)
             probs_ext = compute_softmax_fake_probs(logits_ext)
-            thr_val = float(meta.get("best_thr_val", meta.get("thr_val", 0.0)))
+            raw_thr = meta.get("thr_val")
+            if raw_thr is None:
+                raw_thr = meta.get("best_thr_val")
+            thr_val = float(raw_thr) if raw_thr is not None else 0.0
             _record_row(
                 stage="Step 3 GenD",
                 method=f"Setup 4: Full GenD ({abl})",
@@ -714,7 +723,10 @@ def evaluate_all_models_on_external(
             # Infer ablation_id from directory hierarchy (checkpoints/<aid>/<bb>/<proto>/<fold>/best_crossgen.pt)
             aid = ckpt_p.parents[3].name if len(ckpt_p.parents) >= 4 else abl
             scores_ext = logits_to_fake_scores(logits_ext)
-            thr_val = float(meta.get("best_thr_val", meta.get("thr_val", 0.0)))
+            raw_thr = meta.get("thr_val")
+            if raw_thr is None:
+                raw_thr = meta.get("best_thr_val")
+            thr_val = float(raw_thr) if raw_thr is not None else 0.0
             _record_row(
                 stage="Step 6 Controlled Ablation",
                 method=f"{aid} ({abl})",
