@@ -123,7 +123,10 @@ from deepfake_gen.step02_ojha_baselines.s01_vision_backbone_loader import (
     BACKBONE_SPECS,
     get_backbone_spec,
 )
-from deepfake_gen.step03_gend_training.s01_gend_hyperspherical_losses import GenDLoss
+from deepfake_gen.step03_gend_training.s01_gend_hyperspherical_losses import (
+    GenDLoss,
+    apply_hyperspherical_slerp_torch,
+)
 from deepfake_gen.step03_gend_training.s02_gend_layernorm_classifier import (
     ABLATION_MODES,
     DummyCPUGenDModel,
@@ -457,7 +460,7 @@ def _load_step03_config(config_path: str | Path | None, backbone: str) -> dict[s
 
 
 def resolve_protocol_fold(
-    protocol: Literal["cross_family", "nested_loao", "one_to_five"],
+    protocol: Literal["cross_family", "nested_loao", "one_to_five", "multi_family_hq"],
     fold_name: str | None = None,
     datasets_config: str | Path = "configs/datasets.yaml",
 ) -> ProtocolFold:
@@ -600,7 +603,7 @@ def train_gend_fold(
     output_dir: str | Path,
     backbone: str = "clip_vit_l14",
     ablation: str = "full_gend",
-    protocol: Literal["cross_family", "nested_loao", "one_to_five"] = "cross_family",
+    protocol: Literal["cross_family", "nested_loao", "one_to_five", "multi_family_hq"] = "cross_family",
     fold_name: str | None = None,
     config_path: str | Path | None = None,
     root_dir: str | Path | None = None,
@@ -619,6 +622,8 @@ def train_gend_fold(
     face_crop: bool | None = None,
     crop_margin: float | None = None,
     use_augmentations: bool = True,
+    use_slerp: bool = False,
+    slerp_p: float = 0.5,
     paired: bool = False,
     real_policy: Literal["matched_attack", "all_split"] | None = None,
     device: str = "auto",
@@ -894,6 +899,10 @@ def train_gend_fold(
             return f"alpha_align {meta['alpha_align']} != {eff_alpha}"
         if "beta_uniform" in meta and abs(float(meta["beta_uniform"]) - float(eff_beta)) > 1e-9:
             return f"beta_uniform {meta['beta_uniform']} != {eff_beta}"
+        if "paired" in meta and bool(meta["paired"]) != bool(paired):
+            return f"paired {meta['paired']} != {paired}"
+        if "use_slerp" in meta and bool(meta["use_slerp"]) != bool(use_slerp):
+            return f"use_slerp {meta['use_slerp']} != {use_slerp}"
         return None
 
     def _purge_stale_fold_artifacts(reason: str) -> None:
@@ -1038,6 +1047,9 @@ def train_gend_fold(
                     alpha_align=eff_alpha,
                     beta_uniform=eff_beta,
                     uniform_t=eff_uniform_t,
+                    use_slerp=bool(use_slerp and getattr(model, "l2_normalize", False)),
+                    slerp_p=float(slerp_p),
+                    rng=np.random.default_rng(effective_seed + epoch * 1009 + step_idx),
                 )
                 for k in loss_totals:
                     loss_totals[k] += float(step_losses.get(k, 0.0))
@@ -1088,6 +1100,11 @@ def train_gend_fold(
 
                 with autocast_ctx:
                     logits, embeddings = model(imgs)
+                if use_slerp and getattr(model, "l2_normalize", False):
+                    embeddings = apply_hyperspherical_slerp_torch(
+                        embeddings.float(), lbls, p=float(slerp_p)
+                    )
+                    logits = model.classify_embeddings(embeddings)
                 # Always compute CE + hyperspherical distances strictly in float32.
                 loss_tensor, loss_dict = criterion(logits.float(), embeddings.float(), lbls)
                 scaled_loss = loss_tensor / float(grad_accum_steps)
@@ -1177,6 +1194,8 @@ def train_gend_fold(
             "cycles": int(eff_cycles),
             "effective_batch_size": int(eff_batch_size),
             "paired": bool(paired),
+            "use_slerp": bool(use_slerp),
+            "slerp_p": float(slerp_p),
             "seed": int(effective_seed),
             "parameter_summary": param_summary,
             "precision": precision,
@@ -1281,6 +1300,8 @@ def train_gend_fold(
         "logit_scale_init": getattr(model, "logit_scale_init", eff_logit_scale_init),
         "logit_scale": float(model.current_logit_scale()) if hasattr(model, "current_logit_scale") else 1.0,
         "paired": bool(paired),
+        "use_slerp": bool(use_slerp),
+        "slerp_p": float(slerp_p),
         "dry_run": bool(dry_run),
         "seed": int(effective_seed),
         "parameter_summary": param_summary,
@@ -1337,7 +1358,7 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     )
     parser.add_argument(
         "--protocol",
-        choices=["cross_family", "nested_loao", "one_to_five"],
+        choices=["cross_family", "nested_loao", "one_to_five", "multi_family_hq"],
         default="cross_family",
         help="Cross-generator protocol (default: cross_family).",
     )
@@ -1372,6 +1393,17 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         "--paired",
         action="store_true",
         help="Enable Step 1 PairedBatchSampler (GenD Sec. 4.4 paired training).",
+    )
+    parser.add_argument(
+        "--slerp",
+        action="store_true",
+        help="Enable GenD Sec. 3.6 hyperspherical SLERP latent augmentation on L2 embeddings.",
+    )
+    parser.add_argument(
+        "--slerp-p",
+        type=float,
+        default=0.5,
+        help="Probability of mixing each embedding with a same-class SLERP partner (default: 0.5).",
     )
     parser.add_argument(
         "--device",
@@ -1437,6 +1469,8 @@ def main(argv: list[str] | None = None) -> None:
         beta_uniform=args.beta_uniform,
         logit_scale_init=args.logit_scale_init,
         face_crop=effective_face_crop,
+        use_slerp=args.slerp,
+        slerp_p=args.slerp_p,
         paired=args.paired,
         device=args.device,
         dtype=args.dtype,

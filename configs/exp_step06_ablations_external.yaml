@@ -22,6 +22,7 @@ paths:
   step04_05_runs_dir: "${DFG_RUNS_ROOT:runs}/step04_05_final_evaluation"
   step06_runs_dir: "${DFG_RUNS_ROOT:runs}/step06_ablations_and_external_eval"
   external_data_root: "${DFG_EXTERNAL_ROOT:data/external_df40}"
+  ffhq_256_root: "${DFG_FFHQ_ROOT:data/ffhq_256}"
 
 biosig_exact_classifiers:
   backbones:
@@ -169,3 +170,25 @@ external_benchmark:
         experiment: "BIOSIG 2026 Tab. 2-3 Exp 9 (HQReenact -> DF40)"
         openclip_svc_eer_pct: 29.08
         dinov2_svc_eer_pct: 38.78
+
+paper_enhancements:
+  description: >
+    Step 6.5 paper-faithful enhancements exploiting remaining techniques from GenD (Sec. 4.4
+    Paired Real-Fake FFHQ training + Sec. 3.6 Hyperspherical SLERP + Sec. 4.5 Multi-Family
+    5-generator training), Ojha CVPR 2023 (768-d projected CLIP + Blur/JPEG p=0.5 training
+    augmentations), and UCF-Net (multi-layer L12+L18+L24 CLIP features + entropy-weighted fusion).
+  ffhq_hf_repo: "merkol/ffhq-256"
+  ffhq_fallback_repo: "marcosv/ffhq-dataset"
+  primary_backbone: "clip_vit_l14"
+  secondary_backbone: "dinov2_vit_l14"
+  n_ojha_aug_passes: 2
+  epochs: 20
+  batch_size: 128
+  slerp_p: 0.5
+  logit_scale_init: 10.0
+  degradations:
+    - "clean"
+    - "jpeg_q40"
+    - "blur_sigma_2"
+    - "resize_64"
+  seed: 42

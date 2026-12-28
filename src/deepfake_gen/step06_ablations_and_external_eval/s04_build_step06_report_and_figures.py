@@ -141,6 +141,13 @@ def build_causal_ablation_ladder_df(
             for (bb, abl), grp in s3_cf.groupby(["backbone", "ablation"], sort=True):
                 _add_from_deg_df(5, "Step 3 GenD", f"A4: Full GenD ({abl})", str(bb), "face_crop 1.3x + aug", grp)
 
+    # Step 6.5 Paper-Faithful Enhancements on cross_family (Paired FFHQ + SLERP controlled comparison!)
+    enh_deg = _safe_read_csv(step06_dir / "paper_enhancements" / "paper_enhancements_degradation_robustness.csv")
+    if not enh_deg.empty and "protocol" in enh_deg.columns:
+        enh_cf = enh_deg[enh_deg["protocol"].astype(str) == "cross_family"]
+        for (eid, setup, bb), grp in enh_cf.groupby(["exp_id", "setup", "backbone"], sort=False):
+            _add_from_deg_df(6, "Step 6.5 Enhancement", str(setup), str(bb), "paired FFHQ + SLERP + crop/aug", grp)
+
     # Step 4 Ensemble 50/50
     if step04_05_runs_dir is not None:
         ens_deg = _safe_read_csv(step04_05_runs_dir / "ensemble" / "ensemble_degradation_robustness.csv")
@@ -230,7 +237,17 @@ def save_step06_figures(
         err_bars = np.vstack([np.nan_to_num(lo, nan=0.0), np.nan_to_num(hi, nan=0.0)])
 
         colors = [
-            "#d62728" if "CNN" in str(r.stage) else ("#2ca02c" if "GenD" in str(r.stage) or "Ensemble" in str(r.stage) else ("#ff7f0e" if "Ablation" in str(r.stage) else "#4c72b0"))
+            "#d62728"
+            if "CNN" in str(r.stage)
+            else (
+                "#9467bd"
+                if "Enhancement" in str(r.stage)
+                else (
+                    "#2ca02c"
+                    if "GenD" in str(r.stage) or "Ensemble" in str(r.stage)
+                    else ("#ff7f0e" if "Ablation" in str(r.stage) else "#4c72b0")
+                )
+            )
             for r in ext_s.itertuples(index=False)
         ]
         fig, ax = plt.subplots(figsize=(12.2, max(4.8, 0.48 * len(labels) + 2.0)))
@@ -328,6 +345,8 @@ def build_step06_report(
     ext_sum_df = _safe_read_csv(s6 / "external_eval" / "external_eval_summary.csv")
     cal_df = _safe_read_csv(s6 / "calibration" / "posthoc_calibration_results.csv")
     pc_lora_df = _safe_read_csv(s6 / "patch_cam_ablations" / "patch_cam_layer_evolution.csv")
+    enh_deg_df = _safe_read_csv(s6 / "paper_enhancements" / "paper_enhancements_degradation_robustness.csv")
+    paired_delta_df = _safe_read_csv(s6 / "paper_enhancements" / "paired_vs_unpaired_delta.csv")
 
     p_ladder = rep_dir / "step06_causal_ablation_ladder.csv"
     ladder_df.to_csv(p_ladder, index=False)
@@ -447,6 +466,47 @@ def build_step06_report(
                 fb = getattr(r, "cam_bord_face_pct_mean", float("nan"))
                 fr = getattr(r, "face_focus_ratio_mean", float("nan"))
                 lines.append(f"| `{r.model_tag}` | {_fmt(fb, 2)} | **{_fmt(fr, 2)}x** | {_fmt(r.cam_bord_pct_mean, 2)} |")
+
+    if not enh_deg_df.empty:
+        lines.extend(
+            [
+                "",
+                "## 5b. Step 6.5 Paper-Faithful Enhancements (Paired FFHQ + SLERP + Multi-Family 5-Gen + Ojha-Exact 768-d / Multi-Layer)",
+                "",
+                "| Setup | Backbone | Protocol | Paired | SLERP | Clean AUROC | Clean D-EER (%) | Clean Err (%) | `JPEG q40` Err (%) | `Blur σ=2` Err (%) | `Resize 64` Err (%) |",
+                "| --- | --- | --- | :---: | :---: | ---: | ---: | ---: | ---: | ---: | ---: |",
+            ]
+        )
+        for (setup, bb, proto), grp in enh_deg_df.groupby(["setup", "backbone", "protocol"], sort=False):
+            c_sub = grp[grp["degradation"] == "clean"]
+            j_sub = grp[grp["degradation"] == "jpeg_q40"]
+            b_sub = grp[grp["degradation"] == "blur_sigma_2"]
+            r_sub = grp[grp["degradation"] == "resize_64"]
+            p_flag = "Yes" if bool(grp["paired"].iloc[0]) else "No"
+            s_flag = "Yes" if bool(grp["use_slerp"].iloc[0]) else "No"
+            lines.append(
+                f"| **{setup}** | `{bb}` | `{proto}` | {p_flag} | {s_flag} | "
+                f"{_fmt(_safe_mean(c_sub, 'AUROC'), 4)} | {_fmt(_safe_mean(c_sub, 'D_EER_pct'), 2)} | "
+                f"{_fmt(_safe_mean(c_sub, 'Err_pct'), 2)} | **{_fmt(_safe_mean(j_sub, 'Err_pct'), 2)}** | "
+                f"{_fmt(_safe_mean(b_sub, 'Err_pct'), 2)} | {_fmt(_safe_mean(r_sub, 'Err_pct'), 2)} |"
+            )
+
+    if not paired_delta_df.empty:
+        lines.extend(
+            [
+                "",
+                "### Controlled Unpaired (Step 3) vs. Paired FFHQ + SLERP (Step 6.5 `P1`) Delta on `cross_family`",
+                "",
+                "| Degradation | Unpaired D-EER (%) | Paired+SLERP D-EER (%) | Δ D-EER (pts) | Unpaired Err (%) | Paired+SLERP Err (%) | Δ Err (pts) |",
+                "| --- | ---: | ---: | ---: | ---: | ---: | ---: |",
+            ]
+        )
+        for r in paired_delta_df.itertuples(index=False):
+            lines.append(
+                f"| `{r.degradation}` | {_fmt(r.unpaired_D_EER_pct, 2)} | {_fmt(r.paired_slerp_D_EER_pct, 2)} | "
+                f"**{r.delta_D_EER_pts:+.2f}** | {_fmt(r.unpaired_Err_pct, 2)} | {_fmt(r.paired_slerp_Err_pct, 2)} | "
+                f"**{r.delta_Err_pts:+.2f}** |"
+            )
 
     if saved_plots:
         lines.extend(["", "## 6. Generated Step 6 Figures", ""])

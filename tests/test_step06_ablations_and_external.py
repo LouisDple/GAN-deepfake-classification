@@ -385,6 +385,7 @@ def test_step06_orchestrator_cli_warning_hygiene_and_colab_notebook() -> None:
         "deepfake_gen.step06_ablations_and_external_eval.s02_controlled_ablations_lora_and_calibration",
         "deepfake_gen.step06_ablations_and_external_eval.s03_external_dataset_builder_and_eval",
         "deepfake_gen.step06_ablations_and_external_eval.s04_build_step06_report_and_figures",
+        "deepfake_gen.step06_ablations_and_external_eval.s05_paired_and_paper_enhancements",
         "deepfake_gen.step06_ablations_and_external_eval.run_step06_pipeline",
     ):
         proc = subprocess.run(
@@ -415,8 +416,32 @@ def test_step06_orchestrator_cli_warning_hygiene_and_colab_notebook() -> None:
         joined += "\n" + src
         if cell.get("cell_type") == "code":
             ast.parse(src, filename=f"colab_step06_cell_{i}.py")
-    for tok in ("data.tar.gz", "df40_val_hf", "run_step06_pipeline", "step06_ablation_and_external_report.md", "PYTHONUNBUFFERED"):
+    for tok in (
+        "data.tar.gz",
+        "df40_val_hf",
+        "run_step06_pipeline",
+        "step06_ablation_and_external_report.md",
+        "PYTHONUNBUFFERED",
+        "RUN_PAPER_ENHANCEMENTS",
+        "merkol/ffhq-256",
+        "datasets",
+    ):
         assert tok in joined, f"Missing token {tok} in Step 6 Colab notebook."
+
+    # Verify GPU command plan runs Step 6.5 (s05) BEFORE Step 6.3 (s03) and wires --step06-enhancements-dir
+    ns_gpu = SimpleNamespace(**vars(ns))
+    ns_gpu.cpu_only = False
+    ns_gpu.skip_enhancements = False
+    ns_gpu.ffhq_dir = "/content/ffhq_256"
+    ns_gpu.ffhq_repo_id = "merkol/ffhq-256"
+    ns_gpu.secondary_backbone = "dinov2_vit_l14"
+    steps_gpu, _ = build_step06_commands(ns_gpu)
+    mods_gpu = [cmd[2] for _, cmd in steps_gpu]
+    assert "deepfake_gen.step06_ablations_and_external_eval.s05_paired_and_paper_enhancements" in mods_gpu
+    idx_s05 = mods_gpu.index("deepfake_gen.step06_ablations_and_external_eval.s05_paired_and_paper_enhancements")
+    idx_s03 = mods_gpu.index("deepfake_gen.step06_ablations_and_external_eval.s03_external_dataset_builder_and_eval")
+    assert idx_s05 < idx_s03
+    assert "--step06-enhancements-dir" in steps_gpu[idx_s03][1]
 
     # Guard against PyTorch-only VisionBackboneWrapper / scheduler / open_clip 3.x API mismatches!
     s02_src = (REPO_ROOT / "src/deepfake_gen/step06_ablations_and_external_eval/s02_controlled_ablations_lora_and_calibration.py").read_text(encoding="utf-8")
@@ -531,3 +556,216 @@ def test_step06_stale_checkpoint_resume_auto_resets_cleanly(tmp_path: Path) -> N
     )
     assert len(r2["test_df"]) == len(r1["test_df"]) == 1
     assert len(r2["degradation_df"]) == len(r1["degradation_df"]) == 2
+
+
+def test_slerp_hyperspherical_and_multi_family_protocol_cpu(tmp_path: Path) -> None:
+    from deepfake_gen.step01_data_preparation.s01_build_zero_leakage_manifest_and_protocols import (
+        get_protocol_folds,
+    )
+    from deepfake_gen.step03_gend_training.s01_gend_hyperspherical_losses import (
+        apply_hyperspherical_slerp_numpy,
+    )
+    from deepfake_gen.step03_gend_training.s02_gend_layernorm_classifier import (
+        load_lightweight_checkpoint,
+    )
+    from deepfake_gen.step03_gend_training.s03_train_gend_colab_trainer import train_gend_fold
+
+    rng = np.random.default_rng(123)
+    raw = rng.normal(size=(8, 16)).astype(np.float32)
+    z = raw / np.linalg.norm(raw, axis=-1, keepdims=True)
+    # Include identical pair to verify collinear fallback produces zero NaNs!
+    z[1] = z[0]
+    y = np.array([0, 0, 0, 0, 1, 1, 1, 1], dtype=np.int64)
+    z_mixed = apply_hyperspherical_slerp_numpy(z, y, p=1.0, rng=np.random.default_rng(7))
+    assert z_mixed.shape == z.shape
+    assert np.all(np.isfinite(z_mixed))
+    norms = np.linalg.norm(z_mixed, axis=-1)
+    assert np.allclose(norms, 1.0, atol=1e-5)
+    assert not np.allclose(z_mixed, z)
+
+    # Verify multi_family_hq protocol has 5 train generators -> strictly unseen LIA
+    folds = get_protocol_folds("multi_family_hq")
+    assert len(folds) == 1
+    f0 = folds[0]
+    assert f0.fold_name == "all_5_to_lia"
+    assert len(f0.train_attacks) == 5
+    assert f0.val_attacks == ("LIA",)
+    assert f0.test_attacks == ("LIA",)
+    assert "LIA" not in f0.train_attacks
+
+    # Train dummy_cpu on multi_family_hq with SLERP enabled & check metadata
+    mp = _make_synthetic_hq_manifest(tmp_path, n_per_class_per_attack=8)
+    out_dir = tmp_path / "mf_slerp"
+    train_gend_fold(
+        manifest_path=mp,
+        output_dir=out_dir,
+        backbone="dummy_cpu",
+        ablation="full_gend",
+        protocol="multi_family_hq",
+        fold_name="all_5_to_lia",
+        logit_scale_init=10.0,
+        use_slerp=True,
+        slerp_p=0.5,
+        device="cpu",
+        dry_run=True,
+        max_steps=2,
+        seed=42,
+    )
+    pay = load_lightweight_checkpoint(out_dir / "best_crossgen.pt", map_location="cpu")
+    assert pay["metadata"]["use_slerp"] is True
+    assert pay["metadata"]["protocol"] == "multi_family_hq"
+    assert pay["metadata"]["fold_name"] == "all_5_to_lia"
+
+
+def test_ucf_entropy_fusion_and_external_double_crop_fix_cpu(tmp_path: Path) -> None:
+    y_val = np.array([0, 0, 0, 0, 0, 1, 1, 1, 1, 1], dtype=np.int64)
+    va_a = np.array([-3.0, -2.2, -1.5, -0.8, 0.2, -0.2, 0.8, 1.5, 2.2, 3.0], dtype=np.float64)
+    va_b = np.array([-2.5, -1.8, -1.0, -0.5, 0.3, -0.3, 0.5, 1.0, 1.8, 2.5], dtype=np.float64)
+    te_a = np.array([-3.0, 3.0], dtype=np.float64)
+    te_b = np.array([0.05, -0.05], dtype=np.float64)  # near-uncertain / noisy backbone B
+
+    out_eq = combine_calibrated_ensemble(te_a, te_b, va_a, va_b, y_val, method="temp_prob_50_50")
+    out_ucf = combine_calibrated_ensemble(te_a, te_b, va_a, va_b, y_val, method="entropy_weighted")
+    assert np.all(np.isfinite(out_ucf["scores"]))
+    # Confident backbone A must dominate uncertain backbone B strictly more than 50/50 avg!
+    assert out_ucf["scores"][0] < out_eq["scores"][0] < 0.35
+    assert out_ucf["scores"][1] > out_eq["scores"][1] > 0.65
+
+    # Double-crop bias fix: dataset_is_face_cropped=True -> external_face_crop_applied == False!
+    mp = _make_synthetic_hq_manifest(tmp_path, n_per_class_per_attack=8)
+    ext_dir = _make_synthetic_external_folder(tmp_path, n_per_class=12)
+    s6_root = tmp_path / "step06_dc"
+    prep = prepare_external_dataset(
+        external_dir=ext_dir,
+        output_dir=s6_root / "external_eval",
+        preset="df40_val_hf",
+        n_samples=20,
+        allow_download=False,
+        seed=42,
+    )
+    train_and_eval_lora_gend_fold(
+        manifest_path=mp,
+        output_dir=s6_root / "ablations" / "checkpoints" / "O1_lora_qv_gend" / "dummy_cpu" / "cross_family" / "warping_to_latent",
+        backbone="dummy_cpu",
+        fold_name="warping_to_latent",
+        face_crop=True,
+        degradations=("clean",),
+        device="cpu",
+        dry_run=True,
+        max_steps=2,
+        seed=42,
+    )
+    res_fair = evaluate_all_models_on_external(
+        external_manifest_df=prep["manifest_df"],
+        output_dir=s6_root / "ext_fair",
+        dataset_name="df40_fair",
+        step06_ablations_dir=s6_root / "ablations",
+        dataset_is_face_cropped=True,
+        n_bootstrap=30,
+        batch_size=16,
+        device="cpu",
+        seed=42,
+    )
+    assert bool(res_fair["per_fold_df"]["face_crop"].iloc[0]) is True
+    assert bool(res_fair["per_fold_df"]["external_face_crop_applied"].iloc[0]) is False
+
+    res_keep = evaluate_all_models_on_external(
+        external_manifest_df=prep["manifest_df"],
+        output_dir=s6_root / "ext_keep",
+        dataset_name="df40_keep",
+        step06_ablations_dir=s6_root / "ablations",
+        dataset_is_face_cropped=False,
+        n_bootstrap=30,
+        batch_size=16,
+        device="cpu",
+        seed=42,
+    )
+    assert bool(res_keep["per_fold_df"]["external_face_crop_applied"].iloc[0]) is True
+
+
+def test_step06_5_paper_enhancements_paired_ffhq_ojha_aug_slerp_end_to_end_cpu(tmp_path: Path) -> None:
+    from deepfake_gen.step01_data_preparation.s01_build_zero_leakage_manifest_and_protocols import (
+        load_manifest,
+    )
+    from deepfake_gen.step06_ablations_and_external_eval import (
+        extract_enhanced_external_features,
+        run_step06_paper_enhancements,
+    )
+
+    mp = _make_synthetic_hq_manifest(tmp_path, n_per_class_per_attack=8)
+    df = load_manifest(mp)
+    # Build synthetic FFHQ folder containing ONLY exact train source_ids (0% overlap with val/test)
+    ffhq_dir = tmp_path / "ffhq_256"
+    ffhq_dir.mkdir(parents=True, exist_ok=True)
+    rng = np.random.default_rng(55)
+    train_fakes = df[(df["split"] == "train") & (df["label"] == 1)]
+    for sid in sorted(set(train_fakes["source_id"].astype(str))):
+        arr = np.full((32, 32, 3), 105, dtype=np.uint8)
+        arr[6:26, 6:26, 0] = 165
+        arr += rng.integers(0, 6, size=(32, 32, 3), dtype=np.uint8)
+        Image.fromarray(arr).save(ffhq_dir / f"{sid}.png")
+
+    s6_root = tmp_path / "step06_enh"
+    enh_dir = s6_root / "paper_enhancements"
+    enh_sum = run_step06_paper_enhancements(
+        manifest=mp,
+        ffhq_dir=ffhq_dir,
+        output_dir=enh_dir,
+        primary_backbone="dummy_cpu",
+        secondary_backbone=None,
+        n_ojha_aug_passes=1,
+        epochs=1,
+        batch_size=16,
+        degradations=("clean", "jpeg_q40"),
+        allow_download=False,
+        device="cpu",
+        resume=True,
+        dry_run=True,
+        seed=42,
+    )
+    assert enh_sum["pairing_stats"]["match_rate_pct"] == 100.0
+    assert enh_sum["pairing_stats"]["zero_leakage_verified"] is True
+    assert enh_sum["n_ojha_models"] == 6  # 3 feature modes (proj_768, cls_1024, multilayer) x 2 clfs (LP, SVC)
+    assert enh_sum["n_gend_models"] == 4  # P1 (2 folds) + P2 (1 fold) + P3 (1 fold)
+    assert (enh_dir / "paper_enhancements_results.csv").is_file()
+    assert (enh_dir / "paper_enhancements_degradation_robustness.csv").is_file()
+
+    # Check exact feature dimensions for all 3 modes on dummy_cpu
+    ext_dir = _make_synthetic_external_folder(tmp_path, n_per_class=10)
+    prep = prepare_external_dataset(
+        external_dir=ext_dir,
+        output_dir=s6_root / "external_eval",
+        preset="df40_val_hf",
+        n_samples=16,
+        allow_download=False,
+        seed=42,
+    )
+    for fm, exp_d in (("proj_768", 768), ("cls_1024", 1024), ("multilayer_l12_18_24", 3072)):
+        feats = extract_enhanced_external_features(
+            backbone_name="dummy_cpu", feature_mode=fm, df=prep["manifest_df"], batch_size=8, device="cpu"
+        )
+        assert feats.shape == (16, exp_d)
+        assert np.allclose(np.linalg.norm(feats, axis=-1), 1.0, atol=1e-4)
+
+    # Evaluate ALL Step 6.5 models (neural checkpoints + Ojha 768d/1024d/multilayer .joblib) on external DF40!
+    ext_res = evaluate_all_models_on_external(
+        external_manifest_df=prep["manifest_df"],
+        output_dir=s6_root / "external_eval",
+        dataset_name="df40_enh_test",
+        hq_manifest=mp,
+        step06_enhancements_dir=enh_dir,
+        dataset_is_face_cropped=True,
+        n_bootstrap=30,
+        batch_size=8,
+        device="cpu",
+        seed=42,
+    )
+    assert len(ext_res["per_fold_df"]) == 10  # 4 neural ckpts + 6 Ojha enhanced .joblib bundles
+    assert all(not b for b in ext_res["per_fold_df"]["external_face_crop_applied"].tolist())
+
+    # Build Step 6 report & verify Section 5b is populated cleanly
+    rep = build_step06_report(step06_dir=s6_root, save_plots=True)
+    md_text = rep["markdown_path"].read_text(encoding="utf-8")
+    assert "5b. Step 6.5 Paper-Faithful Enhancements" in md_text
+    assert "Ojha-Exact 768d" in md_text
+    assert "P2: Full GenD + Paired FFHQ + SLERP" in md_text

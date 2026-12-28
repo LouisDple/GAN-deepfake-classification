@@ -5,10 +5,11 @@ Execution order:
   [2] s01 (mode=cnn)       : Baseline 0 Naive ResNet-50 CNN on raw 256x256, no aug (GPU)
   [3] s02 (mode=ablations) : Controlled 1-variable-at-a-time ablations + LoRA Q/V + FFT neg control (GPU)
   [4] s02 (mode=calibrate) : Zero-cost Post-Hoc Calibration benchmark (CPU < 5 s)
-  [5] s03 (external eval)  : Public DF40 Tier 5 zero-shot external evaluation with 95% bootstrap CIs (GPU)
-  [6] Step 4.2 Patch-CAM   : Optional spatial focus C/B comparison (LN-only vs LoRA Q/V vs FFT)
-  [7] s04 (Step 6 report)  : Build Step 6 Markdown report, causal CSV & fig05-fig07
-  [8] Step 5.4 Scoreboard  : Refresh final_master_scoreboard.md so Tier 5 includes empirical external rows
+  [5] s05 (enhancements)   : Step 6.5 Paper-Faithful Enhancements (Paired FFHQ + SLERP + Multi-Family + Ojha-Aug 768d/Multi-Layer) (GPU)
+  [6] s03 (external eval)  : Public DF40 Tier 5 zero-shot external evaluation (fair crop, no double-crop) with 95% bootstrap CIs (GPU)
+  [7] Step 4.2 Patch-CAM   : Optional spatial focus C/B comparison (LN-only vs LoRA Q/V vs FFT)
+  [8] s04 (Step 6 report)  : Build Step 6 Markdown report, causal CSV & fig05-fig07
+  [9] Step 5.4 Scoreboard  : Refresh final_master_scoreboard.md so Tier 5 includes empirical external rows
 """
 
 from __future__ import annotations
@@ -28,6 +29,7 @@ _STEP6_MODS = {
     "s02": "deepfake_gen.step06_ablations_and_external_eval.s02_controlled_ablations_lora_and_calibration",
     "s03": "deepfake_gen.step06_ablations_and_external_eval.s03_external_dataset_builder_and_eval",
     "s04": "deepfake_gen.step06_ablations_and_external_eval.s04_build_step06_report_and_figures",
+    "s05": "deepfake_gen.step06_ablations_and_external_eval.s05_paired_and_paper_enhancements",
     "patchcam": "deepfake_gen.step04_05_final_evaluation.s02_patch_cam_border_diagnostics",
     "step05": "deepfake_gen.step04_05_final_evaluation.s04_build_final_cross_generator_scoreboard",
 }
@@ -59,6 +61,7 @@ def build_step06_commands(
     step04_05_dir = Path(args.step04_05_runs_dir or paths_cfg.get("step04_05_runs_dir", runs_root / "step04_05_final_evaluation"))
     out_root = Path(args.output_root or paths_cfg.get("step06_runs_dir", runs_root / "step06_ablations_and_external_eval"))
     ext_dir = Path(args.external_dir or paths_cfg.get("external_data_root", "data/external_df40"))
+    ffhq_dir = Path(getattr(args, "ffhq_dir", None) or paths_cfg.get("ffhq_256_root", "data/ffhq_256"))
 
     py = sys.executable
     steps: list[tuple[str, list[str]]] = []
@@ -132,7 +135,28 @@ def build_step06_commands(
         ]
         steps.append(("Step 6.2b — Zero-Cost Post-Hoc Calibration Benchmark (CPU)", cmd_cal))
 
-    # [5] Lightweight External Cross-Dataset Tier 5 Eval (DF40 / Celeb-DF)
+    # [4b] Step 6.5 Paper-Faithful Enhancements (Paired FFHQ + SLERP + Multi-Family + Ojha-Aug 768d/Multi-Layer)
+    if (not args.cpu_only) and (not getattr(args, "skip_enhancements", False)):
+        cmd_enh = [
+            py, "-m", _STEP6_MODS["s05"],
+            "--config", str(args.config),
+            "--manifest", manifest_csv.as_posix(),
+            "--ffhq-dir", ffhq_dir.as_posix(),
+            "--ffhq-repo-id", str(getattr(args, "ffhq_repo_id", "merkol/ffhq-256")),
+            "--step03-runs-dir", step03_dir.as_posix(),
+            "--output-dir", (out_root / "paper_enhancements").as_posix(),
+            "--backbone", str(args.backbone),
+            "--secondary-backbone", str(getattr(args, "secondary_backbone", "dinov2_vit_l14")),
+            "--device", str(args.device),
+            "--seed", str(args.seed),
+        ]
+        if args.root_dir:
+            cmd_enh.extend(["--root-dir", str(args.root_dir)])
+        if args.dry_run:
+            cmd_enh.append("--dry-run")
+        steps.append((f"Step 6.2c — Paper Enhancements: Paired FFHQ + SLERP + Ojha-Aug 768d/Multi-Layer ({args.backbone})", cmd_enh))
+
+    # [5] Lightweight External Cross-Dataset Tier 5 Eval (DF40 / Celeb-DF, Fair Crop — No Double-Crop!)
     if (not args.cpu_only) and (not getattr(args, "skip_external", False)):
         cmd_ext = [
             py, "-m", _STEP6_MODS["s03"],
@@ -146,6 +170,7 @@ def build_step06_commands(
             "--naive-cnn-dir", (out_root / "naive_cnn").as_posix(),
             "--step03-runs-dir", step03_dir.as_posix(),
             "--step06-ablations-dir", (out_root / "ablations").as_posix(),
+            "--step06-enhancements-dir", (out_root / "paper_enhancements").as_posix(),
             "--output-dir", (out_root / "external_eval").as_posix(),
             "--device", str(args.device),
             "--seed", str(args.seed),
@@ -232,10 +257,13 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--step04-05-runs-dir", default=None)
     parser.add_argument("--output-root", default=None)
     parser.add_argument("--backbone", default="clip_vit_l14")
+    parser.add_argument("--secondary-backbone", default="dinov2_vit_l14")
     parser.add_argument("--cnn-arch", default="resnet50")
     parser.add_argument("--lora-rank", type=int, default=4)
     parser.add_argument("--rf-estimators", type=int, default=None)
     parser.add_argument("--ablation-ids", nargs="+", default=None)
+    parser.add_argument("--ffhq-dir", default=None, help="Directory for paired FFHQ-256 train source PNGs.")
+    parser.add_argument("--ffhq-repo-id", default="merkol/ffhq-256", help="Public HF dataset ID for paired FFHQ-256.")
     parser.add_argument("--external-preset", default="df40_val_hf")
     parser.add_argument("--external-dir", default=None)
     parser.add_argument("--external-manifest", default=None)
@@ -247,6 +275,7 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--skip-cnn", action="store_true")
     parser.add_argument("--skip-ablations", action="store_true")
     parser.add_argument("--skip-calibration", action="store_true")
+    parser.add_argument("--skip-enhancements", action="store_true")
     parser.add_argument("--skip-external", action="store_true")
     parser.add_argument("--skip-patch-cam", action="store_true")
     parser.add_argument("--no-plots", action="store_true")

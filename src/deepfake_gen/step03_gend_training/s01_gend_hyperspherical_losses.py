@@ -220,7 +220,108 @@ def compute_gend_loss_numpy(
 
 
 # ==============================================================================
-# 2. PyTorch Float32 Helpers & Dual-Backend GenDLoss Module
+# 2. Hyperspherical SLERP Latent Augmentation (Yermakov et al., 2025 Sec. 3.6)
+# ==============================================================================
+
+
+def apply_hyperspherical_slerp_numpy(
+    embeddings: np.ndarray,
+    labels: np.ndarray,
+    p: float = 0.5,
+    rng: np.random.Generator | None = None,
+) -> np.ndarray:
+    """Spherical linear interpolation (SLERP) between same-class L2 embeddings (NumPy).
+
+    Implements ``slerp(z_i, z_j; t) = (sin((1-t)*theta)/sin(theta)) z_i + (sin(t*theta)/sin(theta)) z_j``
+    with linear fallback when ``theta < 1e-4`` and unit-sphere re-normalization.
+    """
+    z = np.asarray(embeddings, dtype=np.float32).copy()
+    y = np.asarray(labels, dtype=np.int64).ravel()
+    if z.ndim != 2 or len(z) < 2 or p <= 0.0:
+        return z
+    gen = rng if rng is not None else np.random.default_rng()
+    out = z.copy()
+    for cls_val in np.unique(y):
+        idxs = np.flatnonzero(y == cls_val)
+        if len(idxs) < 2:
+            continue
+        partners = idxs[gen.permutation(len(idxs))]
+        # Avoid trivial self-pairs where possible
+        same = partners == idxs
+        if np.any(same):
+            partners = np.roll(idxs, 1)
+        do_mix = gen.random(len(idxs)) < float(p)
+        if not np.any(do_mix):
+            continue
+        a_idx = idxs[do_mix]
+        b_idx = partners[do_mix]
+        za = z[a_idx].astype(np.float64)
+        zb = z[b_idx].astype(np.float64)
+        dot = np.clip(np.sum(za * zb, axis=-1, keepdims=True), -1.0 + 1e-6, 1.0 - 1e-6)
+        theta = np.arccos(dot)
+        sin_theta = np.sin(theta)
+        t = gen.uniform(0.0, 1.0, size=(len(a_idx), 1))
+        near_collinear = sin_theta < 1e-4
+        w0 = np.where(near_collinear, 1.0 - t, np.sin((1.0 - t) * theta) / np.where(near_collinear, 1.0, sin_theta))
+        w1 = np.where(near_collinear, t, np.sin(t * theta) / np.where(near_collinear, 1.0, sin_theta))
+        mixed = w0 * za + w1 * zb
+        norms = np.maximum(np.linalg.norm(mixed, axis=-1, keepdims=True), 1e-12)
+        out[a_idx] = (mixed / norms).astype(np.float32)
+    return out
+
+
+def apply_hyperspherical_slerp_torch(
+    embeddings: Any,
+    labels: Any,
+    p: float = 0.5,
+) -> Any:
+    """Differentiable same-class SLERP augmentation on the unit hypersphere (PyTorch float32).
+
+    Directly implements Yermakov et al. (2025, Sec. 3.6 Eq. 1): fills the hyperspherical
+    manifold between known-generator clusters to improve unseen-generator transfer.
+    """
+    if (not HAS_TORCH) or embeddings.ndim != 2 or int(embeddings.shape[0]) < 2 or p <= 0.0:
+        return embeddings
+    dev = embeddings.device
+    z32 = embeddings.float()
+    y = labels.long().view(-1)
+    n = int(z32.shape[0])
+
+    # Sample a same-class partner index j for each sample i in the mini-batch.
+    partner_idx = torch.arange(n, device=dev)
+    has_partner = torch.zeros(n, dtype=torch.bool, device=dev)
+    for cls_val in (0, 1):
+        idxs = torch.nonzero(y == cls_val, as_tuple=False).view(-1)
+        m = int(idxs.numel())
+        if m >= 2:
+            perm = idxs[torch.randperm(m, device=dev)]
+            # Guarantee non-trivial partner by rolling by 1 wherever perm == idxs
+            rolled = torch.roll(idxs, shifts=1, dims=0)
+            chosen = torch.where(perm == idxs, rolled, perm)
+            partner_idx[idxs] = chosen
+            has_partner[idxs] = True
+
+    mix_mask = has_partner & (torch.rand(n, device=dev) < float(p))
+    if not bool(mix_mask.any().item()):
+        return z32
+
+    za = z32
+    zb = z32[partner_idx]
+    dot = (za * zb).sum(dim=-1, keepdim=True).clamp(-1.0 + 1e-6, 1.0 - 1e-6)
+    theta = torch.acos(dot)
+    sin_theta = torch.sin(theta)
+    t = torch.rand((n, 1), device=dev, dtype=torch.float32)
+
+    near_collinear = sin_theta < 1e-4
+    safe_sin = torch.where(near_collinear, torch.ones_like(sin_theta), sin_theta)
+    w0 = torch.where(near_collinear, 1.0 - t, torch.sin((1.0 - t) * theta) / safe_sin)
+    w1 = torch.where(near_collinear, t, torch.sin(t * theta) / safe_sin)
+    mixed = F.normalize(w0 * za + w1 * zb, p=2, dim=-1)
+    return torch.where(mix_mask.unsqueeze(-1), mixed, z32)
+
+
+# ==============================================================================
+# 3. PyTorch Float32 Helpers & Dual-Backend GenDLoss Module
 # ==============================================================================
 
 

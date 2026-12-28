@@ -84,6 +84,7 @@ from deepfake_gen.step02_ojha_baselines.s01_vision_backbone_loader import (
     load_vision_backbone,
 )
 from deepfake_gen.step03_gend_training.s01_gend_hyperspherical_losses import (
+    apply_hyperspherical_slerp_numpy,
     compute_gend_loss_numpy,
 )
 from deepfake_gen.utils.io import detect_runtime_env
@@ -241,6 +242,23 @@ class GenDClassifier(_BaseModule):  # type: ignore[misc]
             self.backbone.eval()
         return self
 
+    def classify_embeddings(self, embeddings: Any) -> Any:
+        """Apply the linear classification head and optional cosine logit scale to embeddings."""
+        head_input = (
+            embeddings
+            if embeddings.dtype == self.head.weight.dtype
+            else embeddings.to(self.head.weight.dtype)
+        )
+        logits = self.head(head_input)
+        if self.log_logit_scale is not None:
+            scale = torch.clamp(
+                self.log_logit_scale.float().exp(),
+                min=_LOGIT_SCALE_MIN,
+                max=_LOGIT_SCALE_MAX,
+            ).to(logits.dtype)
+            logits = logits * scale
+        return logits
+
     def forward(self, x: Any) -> tuple[Any, Any]:
         """Return ``(logits, embeddings)`` with embeddings strictly in ``float32``.
 
@@ -266,19 +284,7 @@ class GenDClassifier(_BaseModule):  # type: ignore[misc]
             else:
                 embeddings = cls_f32
 
-        head_input = (
-            embeddings
-            if embeddings.dtype == self.head.weight.dtype
-            else embeddings.to(self.head.weight.dtype)
-        )
-        logits = self.head(head_input)
-        if self.log_logit_scale is not None:
-            scale = torch.clamp(
-                self.log_logit_scale.float().exp(),
-                min=_LOGIT_SCALE_MIN,
-                max=_LOGIT_SCALE_MAX,
-            ).to(logits.dtype)
-            logits = logits * scale
+        logits = self.classify_embeddings(embeddings)
         return logits, embeddings
 
     def trainable_parameters(self) -> list[Any]:
@@ -498,10 +504,17 @@ class DummyCPUGenDModel:
         alpha_align: float = 0.1,
         beta_uniform: float = 0.5,
         uniform_t: float = 2.0,
+        use_slerp: bool = False,
+        slerp_p: float = 0.5,
+        rng: np.random.Generator | None = None,
     ) -> dict[str, float]:
         """Run one exact analytical gradient step on head + LN affine params (pure NumPy)."""
         y = np.asarray(labels, dtype=np.int64)
         logits, z, x_hat, norms = self._forward_with_cache(x)
+        if use_slerp and self.l2_normalize and len(z) >= 2:
+            z = apply_hyperspherical_slerp_numpy(z, y, p=float(slerp_p), rng=rng)
+            raw_logits = z @ self.head_weight.T + self.head_bias[None, :]
+            logits = (raw_logits * self.current_logit_scale()).astype(np.float32)
         batch_size = int(logits.shape[0])
 
         _, breakdown = compute_gend_loss_numpy(

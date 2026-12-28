@@ -1259,13 +1259,19 @@ def zscore_normalize_scores(
     return (np.asarray(scores, dtype=np.float64).ravel() - float(ref_mean)) / max(float(ref_std), 1e-8)
 
 
+def _binary_shannon_entropy(p: np.ndarray) -> np.ndarray:
+    """Per-sample binary Shannon entropy H(p) in nats (UCF-Net uncertainty proxy)."""
+    pc = np.clip(np.asarray(p, dtype=np.float64), 1e-7, 1.0 - 1e-7)
+    return -(pc * np.log(pc) + (1.0 - pc) * np.log(1.0 - pc))
+
+
 def combine_calibrated_ensemble(
     scores_a: np.ndarray,
     scores_b: np.ndarray,
     val_scores_a: np.ndarray,
     val_scores_b: np.ndarray,
     y_val: np.ndarray,
-    method: Literal["temp_prob_50_50", "zscore_50_50", "rank_50_50"] = "temp_prob_50_50",
+    method: Literal["temp_prob_50_50", "zscore_50_50", "rank_50_50", "entropy_weighted"] = "temp_prob_50_50",
 ) -> dict[str, Any]:
     """Zero-cost scale-invariant multi-backbone fusion calibrated strictly on held-out ``val``."""
     y_v = np.asarray(y_val, dtype=np.int64).ravel()
@@ -1281,6 +1287,28 @@ def combine_calibrated_ensemble(
         t_b = fit_temperature_scaling(y_v, va_b, thr_val=thr_b)
         val_comb = 0.5 * apply_temperature_scaling(va_a, t_a, thr_a) + 0.5 * apply_temperature_scaling(va_b, t_b, thr_b)
         te_comb = 0.5 * apply_temperature_scaling(te_a, t_a, thr_a) + 0.5 * apply_temperature_scaling(te_b, t_b, thr_b)
+        _, thr_comb = calibrate_eer_threshold(y_v, val_comb)
+        return {"scores": te_comb, "thr_val": float(thr_comb), "temp_a": t_a, "temp_b": t_b}
+
+    if method == "entropy_weighted":
+        # UCF-Net (2609.07670v1) uncertainty-aware fusion: weight each calibrated branch inversely
+        # by its per-sample predictive entropy u = H(p), favoring the more confident encoder.
+        _, thr_a = calibrate_eer_threshold(y_v, va_a)
+        _, thr_b = calibrate_eer_threshold(y_v, va_b)
+        t_a = fit_temperature_scaling(y_v, va_a, thr_val=thr_a)
+        t_b = fit_temperature_scaling(y_v, va_b, thr_val=thr_b)
+        p_va_a = apply_temperature_scaling(va_a, t_a, thr_a)
+        p_va_b = apply_temperature_scaling(va_b, t_b, thr_b)
+        p_te_a = apply_temperature_scaling(te_a, t_a, thr_a)
+        p_te_b = apply_temperature_scaling(te_b, t_b, thr_b)
+
+        def _fuse_unc(pa: np.ndarray, pb: np.ndarray) -> np.ndarray:
+            wa = 1.0 / (_binary_shannon_entropy(pa) + 0.05)
+            wb = 1.0 / (_binary_shannon_entropy(pb) + 0.05)
+            return (wa * pa + wb * pb) / (wa + wb)
+
+        val_comb = _fuse_unc(p_va_a, p_va_b)
+        te_comb = _fuse_unc(p_te_a, p_te_b)
         _, thr_comb = calibrate_eer_threshold(y_v, val_comb)
         return {"scores": te_comb, "thr_val": float(thr_comb), "temp_a": t_a, "temp_b": t_b}
 

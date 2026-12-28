@@ -304,7 +304,7 @@ def evaluate_gend_checkpoint(
 
     backbone = str(meta["backbone"])
     ablation = str(meta.get("ablation", "full_gend"))
-    protocol: Literal["cross_family", "nested_loao", "one_to_five"] = meta["protocol"]
+    protocol: Literal["cross_family", "nested_loao", "one_to_five", "multi_family_hq"] = meta["protocol"]
     fold_name = str(meta["fold_name"])
     real_policy: Literal["matched_attack", "all_split"] = meta.get("real_policy", "matched_attack")
     face_crop = bool(meta.get("face_crop", False))
@@ -956,7 +956,7 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     )
     parser.add_argument(
         "--protocol",
-        choices=["cross_family", "nested_loao", "one_to_five"],
+        choices=["cross_family", "nested_loao", "one_to_five", "multi_family_hq"],
         default=None,
         help="Optional protocol filter when discovering checkpoints.",
     )

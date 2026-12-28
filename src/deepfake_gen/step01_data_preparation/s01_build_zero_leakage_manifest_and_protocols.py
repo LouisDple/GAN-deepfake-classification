@@ -895,12 +895,12 @@ def format_representativeness_report(report: dict[str, Any]) -> str:
 
 
 def get_protocol_folds(
-    protocol: Literal["one_to_five", "nested_loao", "cross_family"],
+    protocol: Literal["one_to_five", "nested_loao", "cross_family", "multi_family_hq"],
     config_path: str | Path = "configs/datasets.yaml",
     config: dict[str, Any] | None = None,
     exclude_val_from_one_to_five_test: bool = False,
 ) -> list[ProtocolFold]:
-    """Return official folds for ``one_to_five``, ``nested_loao``, or ``cross_family``."""
+    """Return official folds for ``one_to_five``, ``nested_loao``, ``cross_family``, or ``multi_family_hq``."""
     cfg = config if config is not None else load_yaml_config(config_path)
     all_attacks = sorted(spec["name"] for spec in _iter_attack_specs(cfg))
     all_set = set(all_attacks)
@@ -966,8 +966,21 @@ def get_protocol_folds(
             )
         return folds
 
+    if protocol == "multi_family_hq":
+        val_atk = "LIA" if "LIA" in all_set else all_attacks[-1]
+        train_atks = tuple(sorted(all_set - {val_atk}))
+        return [
+            ProtocolFold(
+                protocol="multi_family_hq",
+                fold_name="all_5_to_lia",
+                train_attacks=train_atks,
+                val_attacks=(val_atk,),
+                test_attacks=(val_atk,),
+            )
+        ]
+
     raise ValueError(
-        f"Unknown protocol '{protocol}'. Expected 'one_to_five', 'nested_loao', or 'cross_family'."
+        f"Unknown protocol '{protocol}'. Expected 'one_to_five', 'nested_loao', 'cross_family', or 'multi_family_hq'."
     )
 
 

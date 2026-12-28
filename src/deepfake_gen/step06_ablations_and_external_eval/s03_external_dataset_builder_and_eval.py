@@ -394,12 +394,13 @@ def _predict_gend_or_lora_logits(
     batch_size: int,
     precision: dict[str, Any],
     seed: int = 42,
+    face_crop_override: bool | None = None,
 ) -> tuple[np.ndarray, np.ndarray, dict[str, Any]]:
     payload = load_lightweight_checkpoint(ckpt_path, map_location=precision["device"])
     meta = dict(payload.get("metadata", {}))
     bb = str(meta["backbone"])
     abl = str(meta.get("ablation", "full_gend"))
-    fc = bool(meta.get("face_crop", False))
+    fc = bool(meta.get("face_crop", False)) if face_crop_override is None else bool(face_crop_override)
     margin = float(meta.get("crop_margin", 1.3))
     ls_init = infer_logit_scale_init_from_checkpoint(payload)
     spec = get_backbone_spec(bb)
@@ -545,13 +546,20 @@ def evaluate_all_models_on_external(
     naive_cnn_dir: str | Path | None = None,
     step03_runs_dir: str | Path | None = None,
     step06_ablations_dir: str | Path | None = None,
+    step06_enhancements_dir: str | Path | None = None,
     datasets_config: str | Path = "configs/datasets.yaml",
+    dataset_is_face_cropped: bool = True,
     n_bootstrap: int = 1000,
     batch_size: int = 64,
     device: str = "auto",
     seed: int = 42,
 ) -> dict[str, Any]:
-    """Evaluate all available HQReenact-trained models zero-shot on the external benchmark (Tier 5)."""
+    """Evaluate all available HQReenact-trained models zero-shot on the external benchmark (Tier 5).
+
+    When ``dataset_is_face_cropped=True`` (e.g. ``df40_val_hf`` already-cropped faces),
+    disables the fixed FFHQ 1.3x crop on external inference so ``face_crop=True`` models
+    are NOT double-cropped while still keeping their native FFHQ crop during HQ validation.
+    """
     seed_everything(seed)
     out_dir = Path(output_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -560,6 +568,7 @@ def evaluate_all_models_on_external(
         device=device, requested_dtype="auto", effective_batch_size=batch_size, t4_micro_batch_size=batch_size
     )
     hq_df = load_manifest(hq_manifest) if (hq_manifest is not None and Path(hq_manifest).is_file()) else None
+    ext_fc_override: bool | None = False if dataset_is_face_cropped else None
     rows: list[dict[str, Any]] = []
 
     def _record_row(
@@ -570,6 +579,7 @@ def evaluate_all_models_on_external(
         face_crop: bool,
         scores: np.ndarray,
         thr_val: float,
+        external_face_crop_applied: bool = False,
     ) -> None:
         m_frozen = compute_detection_metrics(y_ext, scores, threshold=thr_val)
         ci = compute_bootstrap_ci(y_ext, scores, n_bootstrap=n_bootstrap, ci_level=0.95, seed=seed)
@@ -581,6 +591,7 @@ def evaluate_all_models_on_external(
                 "backbone": backbone,
                 "fold_name": fold_name,
                 "face_crop": bool(face_crop),
+                "external_face_crop_applied": bool(external_face_crop_applied),
                 "n_external": int(len(y_ext)),
                 "AUROC": float(m_frozen["AUROC"]),
                 "AUROC_ci_low": ci["AUROC_ci_low"],
@@ -634,11 +645,13 @@ def evaluate_all_models_on_external(
                 thr_val=float(meta.get("thr_val", 0.0)),
             )
 
-    # 3) Step 3 GenD checkpoints + Zero-Cost Multi-Backbone Ensembles (Prob 50/50 + Temp/Z-Score/Rank!)
+    # 3) Step 3 GenD checkpoints + Zero-Cost Multi-Backbone Ensembles (Prob 50/50 + Temp/Z-Score/Rank/UCF-Entropy!)
     step03_cache_by_fold: dict[str, dict[str, dict[str, Any]]] = {}
     if step03_runs_dir is not None and Path(step03_runs_dir).is_dir():
         for ckpt_p in sorted(Path(step03_runs_dir).rglob("best_crossgen.pt")):
-            _, logits_ext, meta = _predict_gend_or_lora_logits(ckpt_p, external_manifest_df, None, batch_size, precision, seed=seed)
+            _, logits_ext, meta = _predict_gend_or_lora_logits(
+                ckpt_p, external_manifest_df, None, batch_size, precision, seed=seed, face_crop_override=ext_fc_override
+            )
             bb = str(meta["backbone"])
             abl = str(meta.get("ablation", "full_gend"))
             fld = str(meta.get("fold_name", "unknown"))
@@ -648,14 +661,16 @@ def evaluate_all_models_on_external(
             if raw_thr is None:
                 raw_thr = meta.get("best_thr_val")
             thr_val = float(raw_thr) if raw_thr is not None else 0.0
+            trained_fc = bool(meta.get("face_crop", True))
             _record_row(
                 stage="Step 3 GenD",
                 method=f"Setup 4: Full GenD ({abl})",
                 backbone=bb,
                 fold_name=fld,
-                face_crop=bool(meta.get("face_crop", True)),
+                face_crop=trained_fc,
                 scores=scores_ext,
                 thr_val=thr_val,
+                external_face_crop_applied=(trained_fc if ext_fc_override is None else bool(ext_fc_override)),
             )
             step03_cache_by_fold.setdefault(fld, {})[bb] = {
                 "ckpt_path": ckpt_p,
@@ -674,14 +689,14 @@ def evaluate_all_models_on_external(
         sa, sb = bb_map[bb_a]["scores_ext"], bb_map[bb_b]["scores_ext"]
         p_eq = combine_ensemble_probabilities([pa, pb], [0.5, 0.5])
 
-        # Calibrate ensemble threshold on HQ unseen val if manifest available; else 0.5
+        # Calibrate ensemble threshold on HQ unseen val (keeping native HQ face_crop!)
         thr_eq = 0.5
         if hq_df is not None:
             proto = str(bb_map[bb_a]["meta"].get("protocol", "cross_family"))
             fold_obj = resolve_protocol_fold(proto, fold_name=fld, datasets_config=datasets_config)
             val_df = apply_protocol_fold(hq_df, fold_obj, real_policy="matched_attack")["val"]
-            y_va, lg_va_a, _ = _predict_gend_or_lora_logits(bb_map[bb_a]["ckpt_path"], val_df, hq_root_dir, batch_size, precision, seed=seed)
-            _, lg_va_b, _ = _predict_gend_or_lora_logits(bb_map[bb_b]["ckpt_path"], val_df, hq_root_dir, batch_size, precision, seed=seed)
+            y_va, lg_va_a, _ = _predict_gend_or_lora_logits(bb_map[bb_a]["ckpt_path"], val_df, hq_root_dir, batch_size, precision, seed=seed, face_crop_override=None)
+            _, lg_va_b, _ = _predict_gend_or_lora_logits(bb_map[bb_b]["ckpt_path"], val_df, hq_root_dir, batch_size, precision, seed=seed, face_crop_override=None)
             va_pa, va_pb = compute_softmax_fake_probs(lg_va_a), compute_softmax_fake_probs(lg_va_b)
             va_sa, va_sb = logits_to_fake_scores(lg_va_a), logits_to_fake_scores(lg_va_b)
             from deepfake_gen.utils.metrics import calibrate_eer_threshold
@@ -689,6 +704,7 @@ def evaluate_all_models_on_external(
             _, thr_eq = calibrate_eer_threshold(y_va, combine_ensemble_probabilities([va_pa, va_pb], [0.5, 0.5]))
             for cal_m, cal_lbl in (
                 ("temp_prob_50_50", "O2: Ensemble Temp-Scaled (50/50)"),
+                ("entropy_weighted", "O2: Ensemble Uncertainty-Weighted (UCF)"),
                 ("zscore_50_50", "O2: Ensemble Z-Score (50/50)"),
                 ("rank_50_50", "O2: Ensemble Rank Fusion (50/50)"),
             ):
@@ -701,6 +717,7 @@ def evaluate_all_models_on_external(
                     face_crop=True,
                     scores=cal_out["scores"],
                     thr_val=float(cal_out["thr_val"]),
+                    external_face_crop_applied=(not dataset_is_face_cropped),
                 )
 
         _record_row(
@@ -711,30 +728,153 @@ def evaluate_all_models_on_external(
             face_crop=True,
             scores=p_eq,
             thr_val=float(thr_eq),
+            external_face_crop_applied=(not dataset_is_face_cropped),
         )
 
     # 4) Step 6 Controlled Ablations & LoRA Q/V checkpoints
     if step06_ablations_dir is not None and Path(step06_ablations_dir).is_dir():
         for ckpt_p in sorted(Path(step06_ablations_dir).rglob("best_crossgen.pt")):
-            _, logits_ext, meta = _predict_gend_or_lora_logits(ckpt_p, external_manifest_df, None, batch_size, precision, seed=seed)
+            _, logits_ext, meta = _predict_gend_or_lora_logits(
+                ckpt_p, external_manifest_df, None, batch_size, precision, seed=seed, face_crop_override=ext_fc_override
+            )
             bb = str(meta["backbone"])
             abl = str(meta.get("ablation", "unknown"))
             fld = str(meta.get("fold_name", "unknown"))
-            # Infer ablation_id from directory hierarchy (checkpoints/<aid>/<bb>/<proto>/<fold>/best_crossgen.pt)
             aid = ckpt_p.parents[3].name if len(ckpt_p.parents) >= 4 else abl
             scores_ext = logits_to_fake_scores(logits_ext)
             raw_thr = meta.get("thr_val")
             if raw_thr is None:
                 raw_thr = meta.get("best_thr_val")
             thr_val = float(raw_thr) if raw_thr is not None else 0.0
+            trained_fc = bool(meta.get("face_crop", True))
             _record_row(
                 stage="Step 6 Controlled Ablation",
                 method=f"{aid} ({abl})",
                 backbone=bb,
                 fold_name=fld,
-                face_crop=bool(meta.get("face_crop", True)),
+                face_crop=trained_fc,
                 scores=scores_ext,
                 thr_val=thr_val,
+                external_face_crop_applied=(trained_fc if ext_fc_override is None else bool(ext_fc_override)),
+            )
+
+    # 5) Step 6.5 Paper-Faithful Enhancements (Paired FFHQ + SLERP + Multi-Family GenD + Ojha-Aug 768d/Multi-Layer)
+    if step06_enhancements_dir is not None and Path(step06_enhancements_dir).is_dir():
+        enh_root = Path(step06_enhancements_dir)
+        # 5a) Enhanced neural checkpoints (Paired + SLERP + Multi-Family GenD)
+        enh_cache_by_tag: dict[str, dict[str, dict[str, Any]]] = {}
+        for ckpt_p in sorted(enh_root.rglob("best_crossgen.pt")):
+            _, logits_ext, meta = _predict_gend_or_lora_logits(
+                ckpt_p, external_manifest_df, None, batch_size, precision, seed=seed, face_crop_override=ext_fc_override
+            )
+            bb = str(meta["backbone"])
+            abl = str(meta.get("ablation", "full_gend"))
+            fld = str(meta.get("fold_name", "unknown"))
+            exp_id = ckpt_p.parents[3].name if len(ckpt_p.parents) >= 4 else abl
+            scores_ext = logits_to_fake_scores(logits_ext)
+            probs_ext = compute_softmax_fake_probs(logits_ext)
+            raw_thr = meta.get("thr_val") if meta.get("thr_val") is not None else meta.get("best_thr_val")
+            thr_val = float(raw_thr) if raw_thr is not None else 0.0
+            trained_fc = bool(meta.get("face_crop", True))
+            _record_row(
+                stage="Step 6.5 Paper Enhancement",
+                method=f"{exp_id} ({abl})",
+                backbone=bb,
+                fold_name=fld,
+                face_crop=trained_fc,
+                scores=scores_ext,
+                thr_val=thr_val,
+                external_face_crop_applied=(trained_fc if ext_fc_override is None else bool(ext_fc_override)),
+            )
+            enh_cache_by_tag.setdefault(f"{exp_id}|{fld}", {})[bb] = {
+                "ckpt_path": ckpt_p,
+                "scores_ext": scores_ext,
+                "probs_ext": probs_ext,
+                "meta": meta,
+                "exp_id": exp_id,
+                "fold_name": fld,
+            }
+
+        # Paired/Multi-Family CLIP+DINOv2 Ensembles (50/50 + UCF Entropy + Rank!)
+        for tag, bb_map in sorted(enh_cache_by_tag.items()):
+            if len(bb_map) < 2:
+                continue
+            bbs = sorted(bb_map.keys())
+            bb_a, bb_b = bbs[0], bbs[1]
+            pa, pb = bb_map[bb_a]["probs_ext"], bb_map[bb_b]["probs_ext"]
+            sa, sb = bb_map[bb_a]["scores_ext"], bb_map[bb_b]["scores_ext"]
+            exp_id = bb_map[bb_a]["exp_id"]
+            fld = bb_map[bb_a]["fold_name"]
+            p_eq = combine_ensemble_probabilities([pa, pb], [0.5, 0.5])
+            thr_eq = 0.5
+            if hq_df is not None:
+                proto = str(bb_map[bb_a]["meta"].get("protocol", "cross_family"))
+                fold_obj = resolve_protocol_fold(proto, fold_name=fld, datasets_config=datasets_config)
+                val_df = apply_protocol_fold(hq_df, fold_obj, real_policy="matched_attack")["val"]
+                y_va, lg_va_a, _ = _predict_gend_or_lora_logits(bb_map[bb_a]["ckpt_path"], val_df, hq_root_dir, batch_size, precision, seed=seed, face_crop_override=None)
+                _, lg_va_b, _ = _predict_gend_or_lora_logits(bb_map[bb_b]["ckpt_path"], val_df, hq_root_dir, batch_size, precision, seed=seed, face_crop_override=None)
+                va_pa, va_pb = compute_softmax_fake_probs(lg_va_a), compute_softmax_fake_probs(lg_va_b)
+                va_sa, va_sb = logits_to_fake_scores(lg_va_a), logits_to_fake_scores(lg_va_b)
+                from deepfake_gen.utils.metrics import calibrate_eer_threshold
+
+                _, thr_eq = calibrate_eer_threshold(y_va, combine_ensemble_probabilities([va_pa, va_pb], [0.5, 0.5]))
+                for cal_m, cal_lbl in (
+                    ("entropy_weighted", f"{exp_id} Ensemble UCF-Entropy"),
+                    ("rank_50_50", f"{exp_id} Ensemble Rank Fusion"),
+                ):
+                    cal_out = combine_calibrated_ensemble(sa, sb, va_sa, va_sb, y_va, method=cal_m)
+                    _record_row(
+                        stage="Step 6.5 Paper Enhancement",
+                        method=cal_lbl,
+                        backbone=f"{bb_a}+{bb_b}",
+                        fold_name=fld,
+                        face_crop=True,
+                        scores=cal_out["scores"],
+                        thr_val=float(cal_out["thr_val"]),
+                        external_face_crop_applied=(not dataset_is_face_cropped),
+                    )
+            _record_row(
+                stage="Step 6.5 Paper Enhancement",
+                method=f"{exp_id} Ensemble (50/50)",
+                backbone=f"{bb_a}+{bb_b}",
+                fold_name=fld,
+                face_crop=True,
+                scores=p_eq,
+                thr_val=float(thr_eq),
+                external_face_crop_applied=(not dataset_is_face_cropped),
+            )
+
+        # 5b) Enhanced Ojha / Multi-Layer / 768-d projected frozen sklearn bundles
+        from deepfake_gen.step06_ablations_and_external_eval.s05_paired_and_paper_enhancements import (
+            extract_enhanced_external_features,
+        )
+
+        ext_enh_feats: dict[str, np.ndarray] = {}
+        for bp in sorted(enh_root.rglob("*.joblib")):
+            b = load_biosig_model_bundle(bp)
+            feat_mode = str(b.get("feature_mode", "cls_1024"))
+            bb = str(b["backbone"])
+            fk = f"{bb}__{feat_mode}"
+            if fk not in ext_enh_feats:
+                cache_p = out_dir / f"external_features_{dataset_name}_{bb}_{feat_mode}.npy"
+                ext_enh_feats[fk] = extract_enhanced_external_features(
+                    backbone_name=bb,
+                    feature_mode=feat_mode,
+                    df=external_manifest_df,
+                    cache_path=cache_p,
+                    batch_size=batch_size,
+                    device=precision["device"],
+                )
+            scores = score_biosig_model_bundle(b, ext_enh_feats[fk])
+            _record_row(
+                stage=str(b.get("stage", "Step 6.5 Paper Enhancement")),
+                method=str(b["setup"]),
+                backbone=bb,
+                fold_name=str(b["fold_name"]),
+                face_crop=False,
+                scores=scores,
+                thr_val=float(b["thr_val"]),
+                external_face_crop_applied=False,
             )
 
     res_df = pd.DataFrame(rows)
@@ -807,6 +947,8 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--naive-cnn-dir", default=None)
     parser.add_argument("--step03-runs-dir", default=None)
     parser.add_argument("--step06-ablations-dir", default=None)
+    parser.add_argument("--step06-enhancements-dir", default=None)
+    parser.add_argument("--no-external-is-cropped", action="store_true", help="Keep FFHQ face_crop on external images (default: disable double-crop when preset is_face_cropped=true).")
     parser.add_argument("--output-dir", default=None)
     parser.add_argument("--batch-size", type=int, default=64)
     parser.add_argument("--device", choices=["auto", "cpu", "cuda"], default="auto")
@@ -846,6 +988,7 @@ def main(argv: list[str] | None = None) -> None:
     if args.prepare_only:
         return
 
+    ext_is_cropped = False if args.no_external_is_cropped else bool(preset_cfg.get("is_face_cropped", True))
     res = evaluate_all_models_on_external(
         external_manifest_df=prep["manifest_df"],
         output_dir=base_out,
@@ -856,6 +999,8 @@ def main(argv: list[str] | None = None) -> None:
         naive_cnn_dir=args.naive_cnn_dir or (step06_root / "naive_cnn"),
         step03_runs_dir=args.step03_runs_dir or paths_cfg.get("step03_runs_dir", "runs/step03_gend_training"),
         step06_ablations_dir=args.step06_ablations_dir or (step06_root / "ablations"),
+        step06_enhancements_dir=args.step06_enhancements_dir or (step06_root / "paper_enhancements"),
+        dataset_is_face_cropped=ext_is_cropped,
         n_bootstrap=int(args.n_bootstrap),
         batch_size=int(args.batch_size),
         device=args.device,

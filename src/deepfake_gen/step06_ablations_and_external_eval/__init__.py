@@ -78,6 +78,26 @@ _LAZY_EXPORTS: dict[str, tuple[str, str]] = {
         "deepfake_gen.step06_ablations_and_external_eval.run_step06_pipeline",
         "build_step06_commands",
     ),
+    "prepare_paired_ffhq_manifest": (
+        "deepfake_gen.step06_ablations_and_external_eval.s05_paired_and_paper_enhancements",
+        "prepare_paired_ffhq_manifest",
+    ),
+    "extract_enhanced_external_features": (
+        "deepfake_gen.step06_ablations_and_external_eval.s05_paired_and_paper_enhancements",
+        "extract_enhanced_external_features",
+    ),
+    "run_ojha_enhanced_paired_and_aug": (
+        "deepfake_gen.step06_ablations_and_external_eval.s05_paired_and_paper_enhancements",
+        "run_ojha_enhanced_paired_and_aug",
+    ),
+    "run_gend_paired_slerp_and_multifamily": (
+        "deepfake_gen.step06_ablations_and_external_eval.s05_paired_and_paper_enhancements",
+        "run_gend_paired_slerp_and_multifamily",
+    ),
+    "run_step06_paper_enhancements": (
+        "deepfake_gen.step06_ablations_and_external_eval.s05_paired_and_paper_enhancements",
+        "run_step06_paper_enhancements",
+    ),
 }
 
 __all__ = list(_LAZY_EXPORTS.keys())
