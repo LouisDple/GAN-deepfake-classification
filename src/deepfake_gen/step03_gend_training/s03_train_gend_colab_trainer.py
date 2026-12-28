@@ -88,6 +88,7 @@ from __future__ import annotations
 
 import argparse
 import contextlib
+import gc
 import json
 import math
 import time
@@ -1295,6 +1296,10 @@ def train_gend_fold(
         },
     }
     summary_json_path.write_text(json.dumps(summary, indent=2), encoding="utf-8")
+    del model, optimizer, torch_scheduler, scaler
+    gc.collect()
+    if HAS_TORCH and torch.cuda.is_available():
+        torch.cuda.empty_cache()
     return summary
 
 

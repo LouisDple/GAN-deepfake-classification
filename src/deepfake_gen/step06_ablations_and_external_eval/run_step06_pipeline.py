@@ -262,7 +262,11 @@ def main(argv: list[str] | None = None) -> None:
     print("STEP 6 PIPELINE — CONTROLLED ABLATIONS, BIOSIG CLASSIFIERS & TIER 5 EXTERNAL EVAL")
     print("=" * 80)
     print(f"Runtime : {'Colab' if env['in_colab'] else 'Local'} | CUDA={env['cuda_available']} | cpu_only={args.cpu_only}")
-    env_sub = {**os.environ, "PYTHONUNBUFFERED": "1"}
+    env_sub = {
+        **os.environ,
+        "PYTHONUNBUFFERED": "1",
+        "PYTORCH_CUDA_ALLOC_CONF": os.environ.get("PYTORCH_CUDA_ALLOC_CONF", "expandable_segments:True"),
+    }
     steps, outputs = build_step06_commands(args)
     out_root = outputs["output_root"]
     log_path = out_root / "step06_pipeline_last.log"

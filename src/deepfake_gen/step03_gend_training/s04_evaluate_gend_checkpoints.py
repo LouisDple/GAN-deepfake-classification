@@ -78,6 +78,7 @@ CLI OPTIONS
 from __future__ import annotations
 
 import argparse
+import gc
 from pathlib import Path
 from typing import Any, Literal, Sequence
 
@@ -488,6 +489,16 @@ def evaluate_gend_checkpoint(
                 "face_crop": face_crop,
             }
         )
+
+    del model
+    gc.collect()
+    try:
+        import torch  # type: ignore[import-not-found]
+
+        if torch.cuda.is_available():
+            torch.cuda.empty_cache()
+    except ImportError:
+        pass
 
     return {
         "checkpoint": ckpt_p,

@@ -44,6 +44,7 @@ from __future__ import annotations
 
 import argparse
 import contextlib
+import gc
 import json
 import math
 import time
@@ -861,7 +862,23 @@ def train_and_eval_lora_gend_fold(
             criterion = GenDLoss(alpha_align=alpha_align, beta_uniform=beta_uniform, uniform_t=2.0)
             lora_params = model.trainable_parameters()
             optimizer = torch.optim.AdamW(lora_params, lr=lr_max, weight_decay=0.0)
-            micro_bs = min(int(precision["micro_batch_size"]), len(train_ds))
+
+            # Cap LoRA micro-batch (64 on >=18GB L4/A100, 32 on <=16GB T4) with gradient accumulation
+            # to keep effective batch_size=128 while halving peak ViT-L/14 activation VRAM (~22GB -> ~11GB).
+            lora_micro_cap = 64
+            if dev.startswith("cuda") and torch.cuda.is_available():
+                total_gb = torch.cuda.get_device_properties(0).total_memory / (1024.0**3)
+                if total_gb < 18.0:
+                    lora_micro_cap = 32
+            micro_bs = max(2, min(int(precision["micro_batch_size"]), lora_micro_cap, len(train_ds)))
+            grad_accum_steps = 1 if dry_run else max(1, math.ceil(int(batch_size) / float(micro_bs)))
+            print(
+                f"  [LoRA Q/V r={rank} | {fold.fold_name}] micro_bs={micro_bs} x accum={grad_accum_steps} "
+                f"(eff_bs={micro_bs * grad_accum_steps}) | dtype={precision['dtype']} | "
+                f"trainable={model.parameter_summary()['trainable_pct']:.4f}%",
+                flush=True,
+            )
+
             loader = build_dataloader(
                 train_ds,
                 batch_size=micro_bs,
@@ -877,11 +894,14 @@ def train_and_eval_lora_gend_fold(
                 lr_ep = scheduler.lr_at_epoch(ep - 1)
                 for pg in optimizer.param_groups:
                     pg["lr"] = lr_ep
+                optimizer.zero_grad(set_to_none=True)
+                total_batches = min(len(loader), max_steps) if (dry_run and max_steps > 0) else len(loader)
                 steps = 0
-                for batch in loader:
+                for b_idx, batch in enumerate(loader):
+                    if dry_run and max_steps > 0 and b_idx >= max_steps:
+                        break
                     imgs = batch["image"].to(device=dev, non_blocking=dev.startswith("cuda"))
                     lbls = batch["label"].long().to(device=dev, non_blocking=dev.startswith("cuda"))
-                    optimizer.zero_grad(set_to_none=True)
                     with (
                         torch.amp.autocast(device_type="cuda", dtype=amp_dtype, enabled=True)
                         if amp_enabled
@@ -889,19 +909,24 @@ def train_and_eval_lora_gend_fold(
                     ):
                         logits, emb = model(imgs)
                     loss, _ = criterion(logits.float(), emb.float(), lbls)
+                    scaled_loss = loss / float(grad_accum_steps)
                     if use_scaler:
-                        scaler.scale(loss).backward()
-                        scaler.unscale_(optimizer)
-                        torch.nn.utils.clip_grad_norm_(lora_params, max_norm=1.0)
-                        scaler.step(optimizer)
-                        scaler.update()
+                        scaler.scale(scaled_loss).backward()
                     else:
-                        loss.backward()
-                        torch.nn.utils.clip_grad_norm_(lora_params, max_norm=1.0)
-                        optimizer.step()
+                        scaled_loss.backward()
+
+                    is_boundary = ((b_idx + 1) % grad_accum_steps == 0) or ((b_idx + 1) >= total_batches)
+                    if is_boundary:
+                        if use_scaler:
+                            scaler.unscale_(optimizer)
+                            torch.nn.utils.clip_grad_norm_(lora_params, max_norm=1.0)
+                            scaler.step(optimizer)
+                            scaler.update()
+                        else:
+                            torch.nn.utils.clip_grad_norm_(lora_params, max_norm=1.0)
+                            optimizer.step()
+                        optimizer.zero_grad(set_to_none=True)
                     steps += 1
-                    if dry_run and steps >= max_steps:
-                        break
                 y_va, s_va = _eval_lora_scores(model, val_df, root_dir, spec, spec.image_size, face_crop, crop_margin, "clean", 64, precision)
                 v_eer, v_thr = calibrate_eer_threshold(y_va, s_va)
                 v_m = compute_detection_metrics(y_va, s_va, threshold=v_thr)
@@ -941,6 +966,7 @@ def train_and_eval_lora_gend_fold(
     if "clean" not in deg_list:
         deg_list = ["clean"] + deg_list
 
+    param_summary = model.parameter_summary()
     test_rows, deg_rows = [], []
     for deg in deg_list:
         y_te, s_te = _eval_lora_scores(model, test_df, root_dir, spec, spec.image_size, face_crop, crop_margin, deg, 64, precision)
@@ -965,14 +991,18 @@ def train_and_eval_lora_gend_fold(
             "val_AUROC": best_val_auroc,
             "val_D_EER_pct": best_val_eer,
             "thr_val": thr_val,
-            "trainable_pct": model.parameter_summary()["trainable_pct"],
+            "trainable_pct": param_summary["trainable_pct"],
             "checkpoint": best_ckpt.as_posix(),
         }
         deg_rows.append(row)
         if deg == "clean":
             test_rows.append(row)
 
-    return {"test_rows": test_rows, "deg_rows": deg_rows, "checkpoint": best_ckpt, "param_summary": model.parameter_summary()}
+    del model
+    gc.collect()
+    if HAS_TORCH and torch.cuda.is_available():
+        torch.cuda.empty_cache()
+    return {"test_rows": test_rows, "deg_rows": deg_rows, "checkpoint": best_ckpt, "param_summary": param_summary}
 
 
 # ==============================================================================
@@ -1092,18 +1122,50 @@ def run_controlled_ablation_ladder(
                 deg_eval = list(degradations) if not dry_run else list(degradations)[:2]
                 if "clean" not in deg_eval:
                     deg_eval = ["clean"] + deg_eval
-                ev = evaluate_gend_checkpoint(
-                    checkpoint_path=ckpt_dir / "best_crossgen.pt",
-                    manifest=manifest,
-                    root_dir=root_dir,
-                    datasets_config=datasets_config,
-                    degradations=deg_eval,
-                    batch_size=64,
-                    device=device,
-                    dry_run=dry_run,
-                    max_batches=2 if dry_run else 0,
-                    seed=seed,
-                )
+                ckpt_best = ckpt_dir / "best_crossgen.pt"
+                eval_cache_p = ckpt_dir / "step06_eval_cache.json"
+                ckpt_sig = [int(ckpt_best.stat().st_size), int(ckpt_best.stat().st_mtime)] if ckpt_best.is_file() else []
+                cached_ev: dict[str, Any] | None = None
+                if resume and (not dry_run) and eval_cache_p.is_file() and ckpt_sig:
+                    try:
+                        c_obj = json.loads(eval_cache_p.read_text(encoding="utf-8"))
+                        if c_obj.get("ckpt_sig") == ckpt_sig and c_obj.get("degradations") == deg_eval:
+                            cached_ev = c_obj
+                            print(f"  [Step 6.2 EVAL RESUME] Reusing cached degradation metrics for {aid}/{fld}.", flush=True)
+                    except Exception:
+                        cached_ev = None
+
+                if cached_ev is not None:
+                    ev = {"test_rows": cached_ev["test_rows"], "degradation_rows": cached_ev["degradation_rows"]}
+                else:
+                    ev = evaluate_gend_checkpoint(
+                        checkpoint_path=ckpt_best,
+                        manifest=manifest,
+                        root_dir=root_dir,
+                        datasets_config=datasets_config,
+                        degradations=deg_eval,
+                        batch_size=64,
+                        device=device,
+                        dry_run=dry_run,
+                        max_batches=2 if dry_run else 0,
+                        seed=seed,
+                    )
+                    if (not dry_run) and ckpt_sig:
+                        try:
+                            eval_cache_p.write_text(
+                                json.dumps(
+                                    {
+                                        "ckpt_sig": ckpt_sig,
+                                        "degradations": deg_eval,
+                                        "test_rows": ev["test_rows"],
+                                        "degradation_rows": ev["degradation_rows"],
+                                    },
+                                    indent=2,
+                                ),
+                                encoding="utf-8",
+                            )
+                        except OSError:
+                            pass
                 trainable_pct = t_res["parameter_summary"]["trainable_pct"]
                 for r in ev["test_rows"]:
                     row = dict(r)
@@ -1123,6 +1185,7 @@ def run_controlled_ablation_ladder(
                     row["use_augmentations"] = use_aug
                     row["trainable_pct"] = trainable_pct
                     all_deg_rows.append(row)
+            gc.collect()
             if HAS_TORCH and torch.cuda.is_available():
                 torch.cuda.empty_cache()
 
