@@ -762,14 +762,37 @@ def train_and_eval_lora_gend_fold(
     )
     is_dummy = isinstance(model, DummyCPULoRAGenDModel)
 
+    resumed_lora = False
     if resume and best_ckpt.is_file():
-        payload = load_lightweight_checkpoint(best_ckpt, map_location=precision["device"])
-        model.load_trainable_state_dict(_extract_state_dict_from_ckpt(payload))
-        meta = dict(payload.get("metadata", {}))
-        thr_val = float(meta["thr_val"])
-        best_val_auroc = float(meta["val_AUROC"])
-        best_val_eer = float(meta["val_D_EER_pct"])
-    else:
+        try:
+            payload = load_lightweight_checkpoint(best_ckpt, map_location=precision["device"])
+            meta = dict(payload.get("metadata", {}))
+            if (
+                str(meta.get("backbone", backbone)) != str(backbone)
+                or str(meta.get("ablation", "lora_qv")) != "lora_qv"
+                or int(meta.get("lora_rank", rank)) != int(rank)
+                or bool(meta.get("face_crop", face_crop)) != bool(face_crop)
+                or (meta.get("logit_scale_init") is None) != (logit_scale_init is None)
+            ):
+                raise ValueError("LoRA checkpoint metadata mismatch")
+            model.load_trainable_state_dict(_extract_state_dict_from_ckpt(payload))
+            thr_val = float(meta["thr_val"])
+            best_val_auroc = float(meta["val_AUROC"])
+            best_val_eer = float(meta["val_D_EER_pct"])
+            resumed_lora = True
+            print(
+                f"  [LoRA Q/V RESUME] Reusing {best_ckpt} (val_AUROC={best_val_auroc:.4f}, val_D-EER={best_val_eer:.2f}%)",
+                flush=True,
+            )
+        except Exception as exc:
+            print(
+                f"  [LoRA Q/V RESUME RESET] Ignoring stale/incompatible {best_ckpt} ({type(exc).__name__}: {exc}) -> retraining.",
+                flush=True,
+            )
+            best_ckpt.unlink(missing_ok=True)
+            resumed_lora = False
+
+    if not resumed_lora:
         train_tfm = build_gend_train_transform(
             image_size=spec.image_size, face_crop=face_crop, crop_margin=crop_margin, seed=seed
         )
@@ -834,8 +857,11 @@ def train_and_eval_lora_gend_fold(
             dev = precision["device"]
             amp_enabled = bool(precision["amp_enabled"] and dev.startswith("cuda"))
             amp_dtype = torch.bfloat16 if precision["dtype"] == "bfloat16" else torch.float16
+            use_scaler = bool(amp_enabled and amp_dtype == torch.float16)
+            scaler = torch.amp.GradScaler("cuda", enabled=use_scaler)
             criterion = GenDLoss(alpha_align=alpha_align, beta_uniform=beta_uniform, uniform_t=2.0)
-            optimizer = torch.optim.AdamW(model.trainable_parameters(), lr=lr_max, weight_decay=0.0)
+            lora_params = model.trainable_parameters()
+            optimizer = torch.optim.AdamW(lora_params, lr=lr_max, weight_decay=0.0)
             micro_bs = min(int(precision["micro_batch_size"]), len(train_ds))
             loader = build_dataloader(
                 train_ds,
@@ -863,9 +889,17 @@ def train_and_eval_lora_gend_fold(
                         else contextlib.nullcontext()
                     ):
                         logits, emb = model(imgs)
-                        loss, _ = criterion(logits, emb, lbls)
-                    loss.backward()
-                    optimizer.step()
+                    loss, _ = criterion(logits.float(), emb.float(), lbls)
+                    if use_scaler:
+                        scaler.scale(loss).backward()
+                        scaler.unscale_(optimizer)
+                        torch.nn.utils.clip_grad_norm_(lora_params, max_norm=1.0)
+                        scaler.step(optimizer)
+                        scaler.update()
+                    else:
+                        loss.backward()
+                        torch.nn.utils.clip_grad_norm_(lora_params, max_norm=1.0)
+                        optimizer.step()
                     steps += 1
                     if dry_run and steps >= max_steps:
                         break
@@ -998,6 +1032,11 @@ def run_controlled_ablation_ladder(
         ls_init = item["logit_scale_init"]
 
         for fld in folds:
+            print(
+                f"\n--- [Step 6.2 Ablation {aid} ({abl}) | backbone={backbone} | fold={fld} | "
+                f"face_crop={fc} | aug={use_aug} | logit_scale={ls_init}] ---",
+                flush=True,
+            )
             ckpt_dir = out_dir / "checkpoints" / aid / backbone / protocol / fld
             if abl == "lora_qv":
                 r_lora = train_and_eval_lora_gend_fold(

@@ -453,3 +453,78 @@ def test_step06_unnormalized_ablations_do_not_inherit_logit_scale_or_ua_loss(tmp
         assert meta["logit_scale_init"] is None
         assert meta["alpha_align"] == 0.0
         assert meta["beta_uniform"] == 0.0
+
+
+def test_step06_stale_checkpoint_resume_auto_resets_cleanly(tmp_path: Path) -> None:
+    """Reproduces the exact Colab bug: linear_probe resuming from a stale last.pt that had log_logit_scale."""
+    from deepfake_gen.step03_gend_training.s02_gend_layernorm_classifier import load_lightweight_checkpoint
+    from deepfake_gen.step03_gend_training.s03_train_gend_colab_trainer import train_gend_fold
+
+    mp = _make_synthetic_hq_manifest(tmp_path, n_per_class_per_attack=6)
+    out_dir = tmp_path / "stale_linear_probe"
+
+    # Step 1: Simulate stale pre-fix checkpoint saved WITH logit_scale_init=10.0 (creates log_logit_scale key)
+    train_gend_fold(
+        manifest_path=mp,
+        output_dir=out_dir,
+        backbone="dummy_cpu",
+        ablation="linear_probe",
+        protocol="cross_family",
+        fold_name="warping_to_latent",
+        logit_scale_init=10.0,
+        device="cpu",
+        dry_run=True,
+        max_steps=2,
+        seed=42,
+    )
+    stale_pay = load_lightweight_checkpoint(out_dir / "last.pt", map_location="cpu")
+    assert "log_logit_scale" in stale_pay["trainable_state_dict"]
+
+    # Step 2: Resume with fixed config (logit_scale_init=None) -> must auto-reset & retrain cleanly!
+    train_gend_fold(
+        manifest_path=mp,
+        output_dir=out_dir,
+        backbone="dummy_cpu",
+        ablation="linear_probe",
+        protocol="cross_family",
+        fold_name="warping_to_latent",
+        config_path=REPO_ROOT / "configs" / "exp_gend_clip.yaml",
+        logit_scale_init=None,
+        resume=True,
+        device="cpu",
+        dry_run=True,
+        max_steps=2,
+        seed=42,
+    )
+    clean_pay = load_lightweight_checkpoint(out_dir / "best_crossgen.pt", map_location="cpu")
+    assert "log_logit_scale" not in clean_pay["trainable_state_dict"]
+    assert clean_pay["metadata"]["logit_scale_init"] is None
+
+    # Step 3: Verify Naive CNN fast full-protocol resume reuses completed checkpoints & CSVs
+    cnn_dir = tmp_path / "naive_cnn_resume"
+    r1 = train_and_eval_naive_cnn_protocol(
+        manifest=mp,
+        output_dir=cnn_dir,
+        arch="dummy_cpu",
+        folds=("warping_to_latent",),
+        epochs=1,
+        degradations=("clean", "jpeg_q40"),
+        device="cpu",
+        resume=True,
+        dry_run=False,
+        seed=42,
+    )
+    r2 = train_and_eval_naive_cnn_protocol(
+        manifest=mp,
+        output_dir=cnn_dir,
+        arch="dummy_cpu",
+        folds=("warping_to_latent",),
+        epochs=1,
+        degradations=("clean", "jpeg_q40"),
+        device="cpu",
+        resume=True,
+        dry_run=False,
+        seed=42,
+    )
+    assert len(r2["test_df"]) == len(r1["test_df"]) == 1
+    assert len(r2["degradation_df"]) == len(r1["degradation_df"]) == 2

@@ -862,7 +862,10 @@ def train_gend_fold(
     history_csv_path = out_dir / "history.csv"
     summary_json_path = out_dir / "train_summary.json"
 
-    # Resume state if --resume is set and last.pt exists.
+    # Resume state if --resume is set and a compatible last.pt exists.
+    # If an older run saved a checkpoint with incompatible structure/hyperparams
+    # (e.g. stale `log_logit_scale` in linear_probe/ln_ce_only/fft_neg_control),
+    # cleanly purge the stale artifacts and restart from epoch 1 instead of crashing.
     start_epoch = 1
     resumed_from_epoch = 0
     global_step = 0
@@ -872,59 +875,120 @@ def train_gend_fold(
     best_val_metrics: dict[str, float] = {}
     history_rows: list[dict[str, Any]] = []
 
-    if resume and last_ckpt_path.is_file():
-        ckpt = load_lightweight_checkpoint(last_ckpt_path, map_location=precision["device"])
-        model.load_trainable_state_dict(_extract_state_dict_from_ckpt(ckpt))
-        meta = ckpt.get("metadata", {})
-        resumed_from_epoch = int(meta.get("epoch", 0))
-        start_epoch = resumed_from_epoch + 1
-        global_step = int(meta.get("global_step", 0))
-        best_val_auroc = float(meta.get("best_val_auroc", -1.0))
-        best_epoch = int(meta.get("best_epoch", resumed_from_epoch))
-        best_thr_val = (
-            float(meta["best_thr_val"])
-            if meta.get("best_thr_val") is not None
-            else (float(meta["thr_val"]) if meta.get("thr_val") is not None else None)
-        )
-        if (not is_dummy) and optimizer is not None and ckpt.get("optimizer_state") is not None:
-            optimizer.load_state_dict(ckpt["optimizer_state"])
-        if (
-            (not is_dummy)
-            and torch_scheduler is not None
-            and ckpt.get("scheduler_state") is not None
-        ):
-            torch_scheduler.load_state_dict(ckpt["scheduler_state"])
-        if history_csv_path.is_file():
-            try:
-                existing_hist = pd.read_csv(history_csv_path)
-                if not existing_hist.empty:
-                    history_rows = existing_hist[existing_hist["epoch"] <= resumed_from_epoch].to_dict(
-                        orient="records"
-                    )
-            except (OSError, pd.errors.EmptyDataError):
-                history_rows = []
+    def _ckpt_incompatibility_reason(meta: dict[str, Any]) -> str | None:
+        if str(meta.get("backbone", backbone)) != str(backbone):
+            return f"backbone {meta.get('backbone')!r} != {backbone!r}"
+        if str(meta.get("ablation", ablation)) != str(ablation):
+            return f"ablation {meta.get('ablation')!r} != {ablation!r}"
+        if "face_crop" in meta and bool(meta["face_crop"]) != bool(effective_face_crop):
+            return f"face_crop {meta['face_crop']} != {effective_face_crop}"
+        if "use_augmentations" in meta and bool(meta["use_augmentations"]) != bool(use_augmentations):
+            return f"use_augmentations {meta['use_augmentations']} != {use_augmentations}"
+        expected_l2 = bool(getattr(model, "l2_normalize", ablation == "full_gend"))
+        if "l2_normalize" in meta and bool(meta["l2_normalize"]) != expected_l2:
+            return f"l2_normalize {meta['l2_normalize']} != {expected_l2}"
+        if (meta.get("logit_scale_init") is None) != (eff_logit_scale_init is None):
+            return f"logit_scale_init {meta.get('logit_scale_init')!r} != {eff_logit_scale_init!r}"
+        if "alpha_align" in meta and abs(float(meta["alpha_align"]) - float(eff_alpha)) > 1e-9:
+            return f"alpha_align {meta['alpha_align']} != {eff_alpha}"
+        if "beta_uniform" in meta and abs(float(meta["beta_uniform"]) - float(eff_beta)) > 1e-9:
+            return f"beta_uniform {meta['beta_uniform']} != {eff_beta}"
+        return None
+
+    def _purge_stale_fold_artifacts(reason: str) -> None:
         print(
-            f"[Step 3.3 RESUME] Loaded {last_ckpt_path} (epoch={resumed_from_epoch}, "
-            f"best_val_AUROC={best_val_auroc:.4f}) -> continuing at epoch {start_epoch}/{target_epochs}"
+            f"[Step 3.3 RESUME RESET] Incompatible/stale checkpoint in {out_dir} ({reason}) "
+            "-> removing stale files and restarting cleanly from epoch 1.",
+            flush=True,
         )
+        for stale_p in (last_ckpt_path, best_ckpt_path, history_csv_path, summary_json_path):
+            stale_p.unlink(missing_ok=True)
+
+    if resume and last_ckpt_path.is_file():
+        try:
+            ckpt = load_lightweight_checkpoint(last_ckpt_path, map_location=precision["device"])
+            meta = ckpt.get("metadata", {})
+            incompat = _ckpt_incompatibility_reason(meta)
+            if incompat is not None:
+                raise ValueError(incompat)
+            cand_epoch = int(meta.get("epoch", 0))
+            if cand_epoch >= target_epochs and not best_ckpt_path.is_file():
+                raise ValueError("completed last.pt exists but best_crossgen.pt is missing")
+            model.load_trainable_state_dict(_extract_state_dict_from_ckpt(ckpt))
+            if (not is_dummy) and optimizer is not None and ckpt.get("optimizer_state") is not None:
+                optimizer.load_state_dict(ckpt["optimizer_state"])
+            if (
+                (not is_dummy)
+                and torch_scheduler is not None
+                and ckpt.get("scheduler_state") is not None
+            ):
+                torch_scheduler.load_state_dict(ckpt["scheduler_state"])
+
+            resumed_from_epoch = cand_epoch
+            start_epoch = resumed_from_epoch + 1
+            global_step = int(meta.get("global_step", 0))
+            best_val_auroc = float(meta.get("best_val_auroc", -1.0))
+            best_epoch = int(meta.get("best_epoch", resumed_from_epoch))
+            best_thr_val = (
+                float(meta["best_thr_val"])
+                if meta.get("best_thr_val") is not None
+                else (float(meta["thr_val"]) if meta.get("thr_val") is not None else None)
+            )
+            if history_csv_path.is_file():
+                try:
+                    existing_hist = pd.read_csv(history_csv_path)
+                    if not existing_hist.empty:
+                        history_rows = existing_hist[existing_hist["epoch"] <= resumed_from_epoch].to_dict(
+                            orient="records"
+                        )
+                except (OSError, pd.errors.EmptyDataError):
+                    history_rows = []
+            print(
+                f"[Step 3.3 RESUME] Loaded {last_ckpt_path} (epoch={resumed_from_epoch}, "
+                f"best_val_AUROC={best_val_auroc:.4f}) -> continuing at epoch {start_epoch}/{target_epochs}",
+                flush=True,
+            )
+        except Exception as exc:
+            _purge_stale_fold_artifacts(f"{type(exc).__name__}: {exc}")
+            start_epoch = 1
+            resumed_from_epoch = 0
+            global_step = 0
+            best_val_auroc = -1.0
+            best_epoch = 0
+            best_thr_val = None
+            history_rows = []
+            if not is_dummy:
+                optimizer = torch.optim.Adam(
+                    trainable_params,
+                    lr=eff_lr_max,
+                    betas=betas,
+                    weight_decay=weight_decay,
+                )
+                torch_scheduler = scheduler.as_torch_scheduler(
+                    optimizer, steps_per_epoch=opt_steps_per_epoch
+                )
     elif resume and ablation == "fft_neg_control" and best_ckpt_path.is_file() and summary_json_path.is_file():
         try:
             prev_sum = json.loads(summary_json_path.read_text(encoding="utf-8"))
+            ckpt = load_lightweight_checkpoint(best_ckpt_path, map_location=precision["device"])
+            meta = ckpt.get("metadata", {})
+            incompat = _ckpt_incompatibility_reason(meta)
+            if incompat is not None:
+                raise ValueError(incompat)
             if int(prev_sum.get("epochs_completed", 0)) >= target_epochs:
-                ckpt = load_lightweight_checkpoint(best_ckpt_path, map_location=precision["device"])
                 model.load_trainable_state_dict(_extract_state_dict_from_ckpt(ckpt))
-                meta = ckpt.get("metadata", {})
                 resumed_from_epoch = int(prev_sum.get("epochs_completed", target_epochs))
                 start_epoch = target_epochs + 1
-                best_val_auroc = float(meta.get("best_val_auroc", prev_sum.get("best_val_AUROC", -1.0)))
+                best_val_auroc = float(meta.get("best_val_auroc", prev_sum.get("best_val_auroc", -1.0)))
                 best_epoch = int(meta.get("best_epoch", prev_sum.get("best_epoch", resumed_from_epoch)))
                 best_thr_val = float(meta.get("best_thr_val", meta.get("thr_val", 0.0)))
                 print(
                     f"[Step 3.3 RESUME] Completed FFT checkpoint found at {best_ckpt_path} "
-                    f"(epochs={resumed_from_epoch}, best_val_AUROC={best_val_auroc:.4f}) -> skipping retrain."
+                    f"(epochs={resumed_from_epoch}, best_val_AUROC={best_val_auroc:.4f}) -> skipping retrain.",
+                    flush=True,
                 )
-        except Exception:
-            pass
+        except Exception as exc:
+            _purge_stale_fold_artifacts(f"{type(exc).__name__}: {exc}")
 
     # Training loop across epochs [start_epoch .. target_epochs].
     last_completed_epoch = resumed_from_epoch
@@ -1096,6 +1160,7 @@ def train_gend_fold(
             "val_D_EER_pct": float(val_eer_pct),
             "thr_val": float(thr_val),
             "face_crop": bool(effective_face_crop),
+            "use_augmentations": bool(use_augmentations),
             "crop_margin": float(effective_crop_margin),
             "image_size": int(image_size),
             "l2_normalize": bool(getattr(model, "l2_normalize", ablation != "ln_ce_only")),
@@ -1177,7 +1242,8 @@ def train_gend_fold(
             f"loss={avg_loss['total']:.4f} (ce={avg_loss['ce']:.4f}, "
             f"align={avg_loss['align']:.4f}, unif={avg_loss['uniform']:.4f}) | "
             f"unseen val_AUROC={val_metrics['AUROC']:.4f} | val_D-EER={val_eer_pct:.2f}% | "
-            f"thr_val={thr_val:.4f} ({elapsed_sec:.1f}s){best_marker}"
+            f"thr_val={thr_val:.4f} ({elapsed_sec:.1f}s){best_marker}",
+            flush=True,
         )
 
     last_bytes = last_ckpt_path.stat().st_size if last_ckpt_path.is_file() else 0

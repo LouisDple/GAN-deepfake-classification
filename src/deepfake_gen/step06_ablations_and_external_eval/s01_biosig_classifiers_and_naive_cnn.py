@@ -755,6 +755,38 @@ def train_and_eval_naive_cnn_protocol(
     target_folds = [f for f in all_folds if (folds is None or f.fold_name in set(folds))]
     out_dir = Path(output_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
+    p_test = out_dir / "naive_cnn_test_results.csv"
+    p_deg = out_dir / "naive_cnn_degradation_robustness.csv"
+    p_json = out_dir / "naive_cnn_summary.json"
+
+    # Fast verified full-protocol resume (avoids re-running ~90s of degradation inference on Colab re-runs).
+    if resume and (not dry_run) and p_test.is_file() and p_deg.is_file() and p_json.is_file():
+        try:
+            prev_sum = json.loads(p_json.read_text(encoding="utf-8"))
+            expected_folds = [f.fold_name for f in target_folds]
+            saved_folds = [f.get("fold_name") for f in prev_sum.get("folds", [])]
+            all_ckpts_ok = all(
+                (out_dir / "checkpoints" / arch / protocol / fn / "best_cnn.pt").is_file()
+                for fn in expected_folds
+            )
+            if (
+                str(prev_sum.get("arch", "")) == str(arch)
+                and str(prev_sum.get("protocol", "")) == str(protocol)
+                and set(expected_folds).issubset(set(saved_folds))
+                and all_ckpts_ok
+            ):
+                print(
+                    f"[Step 6.1 Naive CNN RESUME] Reusing completed {arch} checkpoints & CSVs in {out_dir} "
+                    "(pass --no-resume to refit).",
+                    flush=True,
+                )
+                return {
+                    "test_df": pd.read_csv(p_test),
+                    "degradation_df": pd.read_csv(p_deg),
+                    "summary": prev_sum,
+                }
+        except Exception:
+            pass
 
     test_rows: list[dict[str, Any]] = []
     deg_rows: list[dict[str, Any]] = []
@@ -773,13 +805,25 @@ def train_and_eval_naive_cnn_protocol(
             test_df = test_df.iloc[select_stratified_indices(test_df["label"].to_numpy(int), cap, seed + 2)].reset_index(drop=True)
 
         t0 = time.perf_counter()
+        loaded_ckpt = False
         if resume and ckpt_p.is_file():
-            model, ckpt_meta = load_naive_cnn_checkpoint(ckpt_p, device=precision["device"], seed=seed)
-            thr_val = float(ckpt_meta["thr_val"])
-            best_val_auroc = float(ckpt_meta["val_AUROC"])
-            best_val_eer = float(ckpt_meta["val_D_EER_pct"])
-            best_epoch = int(ckpt_meta.get("best_epoch", eff_epochs))
-        else:
+            try:
+                model, ckpt_meta = load_naive_cnn_checkpoint(ckpt_p, device=precision["device"], seed=seed)
+                if str(ckpt_meta.get("arch", arch)) != str(arch):
+                    raise ValueError(f"arch {ckpt_meta.get('arch')!r} != {arch!r}")
+                thr_val = float(ckpt_meta["thr_val"])
+                best_val_auroc = float(ckpt_meta["val_AUROC"])
+                best_val_eer = float(ckpt_meta["val_D_EER_pct"])
+                best_epoch = int(ckpt_meta.get("best_epoch", eff_epochs))
+                loaded_ckpt = True
+            except Exception as exc:
+                print(
+                    f"  [Naive CNN RESUME RESET] Ignoring stale/incompatible {ckpt_p} ({type(exc).__name__}: {exc}) -> retraining.",
+                    flush=True,
+                )
+                ckpt_p.unlink(missing_ok=True)
+                loaded_ckpt = False
+        if not loaded_ckpt:
             model = build_naive_cnn_model(
                 arch=arch, num_classes=2, device=precision["device"], pretrained=(not dry_run), seed=seed
             )
