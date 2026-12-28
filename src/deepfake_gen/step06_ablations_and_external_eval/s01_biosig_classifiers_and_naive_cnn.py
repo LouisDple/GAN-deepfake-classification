@@ -319,19 +319,45 @@ def run_biosig_exact_classifiers(
         and p_deg.is_file()
         and p_indom.is_file()
         and p_json.is_file()
-        and len(list(models_dir.glob("*.joblib"))) >= len(backbones) * 2 * 4
     ):
-        print(
-            f"[Step 6.1 BIOSIG RESUME] Reusing already-fitted BIOSIG/Ojha models in {out_dir} "
-            "(pass --no-resume to refit).",
-            flush=True,
-        )
-        return {
-            "cross_family_df": pd.read_csv(p_cf),
-            "degradation_df": pd.read_csv(p_deg),
-            "in_domain_df": pd.read_csv(p_indom),
-            "summary": json.loads(p_json.read_text(encoding="utf-8")),
-        }
+        joblib_files = sorted(models_dir.glob("*.joblib"))
+        if len(joblib_files) >= len(backbones) * 2 * 4:
+            # Verify saved .joblib models can actually be unpickled & scored in THIS
+            # Python / scikit-learn / numpy environment (e.g. laptop sklearn 1.10 vs Colab 1.6).
+            probe_ok = True
+            probe_err = ""
+            try:
+                for jp in joblib_files:
+                    b_test = load_biosig_model_bundle(jp)
+                    est = b_test.get("sklearn_estimator") or b_test.get("classifier")
+                    n_feat = int(
+                        getattr(est, "n_features_in_", 0)
+                        or getattr(getattr(est, "_clf", None), "n_features_in_", 0)
+                        or (est._X_train.shape[1] if hasattr(est, "_X_train") and getattr(est, "_X_train", None) is not None else 0)
+                        or 1024
+                    )
+                    dummy_x = np.zeros((2, n_feat), dtype=np.float32)
+                    _ = score_biosig_model_bundle(b_test, dummy_x)
+            except Exception as exc:
+                probe_ok = False
+                probe_err = f"{type(exc).__name__}: {exc}"
+            if probe_ok:
+                print(
+                    f"[Step 6.1 BIOSIG RESUME] Verified & reusing {len(joblib_files)} BIOSIG/Ojha models "
+                    f"in {out_dir} (pass --no-resume to refit).",
+                    flush=True,
+                )
+                return {
+                    "cross_family_df": pd.read_csv(p_cf),
+                    "degradation_df": pd.read_csv(p_deg),
+                    "in_domain_df": pd.read_csv(p_indom),
+                    "summary": json.loads(p_json.read_text(encoding="utf-8")),
+                }
+            print(
+                f"[Step 6.1 BIOSIG WARN] Cached .joblib models in {models_dir} are incompatible with "
+                f"this Python/scikit-learn environment ({probe_err}) -> refitting natively now...",
+                flush=True,
+            )
 
     df = manifest if isinstance(manifest, pd.DataFrame) else load_manifest(manifest)
     y_all = df["label"].to_numpy(dtype=np.int64)
@@ -819,6 +845,8 @@ def train_and_eval_naive_cnn_protocol(
                 dev = precision["device"]
                 amp_enabled = bool(precision["amp_enabled"] and dev.startswith("cuda"))
                 amp_dtype = torch.bfloat16 if precision["dtype"] == "bfloat16" else torch.float16
+                use_scaler = bool(amp_enabled and amp_dtype == torch.float16)
+                scaler = torch.amp.GradScaler("cuda", enabled=use_scaler)
                 optimizer = torch.optim.AdamW(model.parameters(), lr=lr, weight_decay=weight_decay)
                 loader = build_dataloader(
                     train_ds,
@@ -844,8 +872,13 @@ def train_and_eval_naive_cnn_protocol(
                         ):
                             logits = model(imgs)
                             loss = F.cross_entropy(logits.float(), lbls)
-                        loss.backward()
-                        optimizer.step()
+                        if use_scaler:
+                            scaler.scale(loss).backward()
+                            scaler.step(optimizer)
+                            scaler.update()
+                        else:
+                            loss.backward()
+                            optimizer.step()
                         steps += 1
                         if dry_run and steps >= max_steps:
                             break

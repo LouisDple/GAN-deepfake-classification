@@ -264,10 +264,18 @@ def main(argv: list[str] | None = None) -> None:
     print(f"Runtime : {'Colab' if env['in_colab'] else 'Local'} | CUDA={env['cuda_available']} | cpu_only={args.cpu_only}")
     env_sub = {**os.environ, "PYTHONUNBUFFERED": "1"}
     steps, outputs = build_step06_commands(args)
+    out_root = outputs["output_root"]
+    log_path = out_root / "step06_pipeline_last.log"
     t0 = time.perf_counter()
+    log_lines: list[str] = []
+
+    def _emit(msg: str, end: str = "\n") -> None:
+        print(msg, end=end, flush=True)
+        log_lines.append(msg + end)
+
     for i, (label, cmd) in enumerate(steps, start=1):
-        print(f"\n>>> [{i}/{len(steps)}] {label}", flush=True)
-        print(f"    Command: {' '.join(cmd)}", flush=True)
+        _emit(f"\n>>> [{i}/{len(steps)}] {label}")
+        _emit(f"    Command: {' '.join(cmd)}")
         if args.dry_run:
             continue
         ts = time.perf_counter()
@@ -280,15 +288,36 @@ def main(argv: list[str] | None = None) -> None:
             env=env_sub,
         )
         assert proc.stdout is not None
+        step_tail: list[str] = []
         for line in proc.stdout:
             print(line, end="", flush=True)
+            log_lines.append(line)
+            step_tail.append(line)
+            if len(step_tail) > 80:
+                step_tail.pop(0)
         rc = proc.wait()
         if rc != 0:
+            try:
+                out_root.mkdir(parents=True, exist_ok=True)
+                log_path.write_text("".join(log_lines), encoding="utf-8")
+                sys.stderr.write(
+                    f"\n[STEP 6 FAILED] Step [{i}/{len(steps)}] ({label}) exited with code {rc}.\n"
+                    f"Full log saved to: {log_path}\n"
+                    f"--- Last output ---\n{''.join(step_tail[-40:])}\n"
+                )
+                sys.stderr.flush()
+            except OSError:
+                pass
             raise subprocess.CalledProcessError(rc, cmd)
-        print(f"<<< [{i}/{len(steps)}] Finished in {time.perf_counter() - ts:.2f}s", flush=True)
+        _emit(f"<<< [{i}/{len(steps)}] Finished in {time.perf_counter() - ts:.2f}s")
     if args.dry_run:
         print("\n[DRY RUN] No sub-commands were executed.", flush=True)
     else:
+        try:
+            out_root.mkdir(parents=True, exist_ok=True)
+            log_path.write_text("".join(log_lines), encoding="utf-8")
+        except OSError:
+            pass
         print(f"\n[STEP 6 COMPLETE] Succeeded in {time.perf_counter() - t0:.2f}s -> {outputs['report_md']}", flush=True)
 
 
