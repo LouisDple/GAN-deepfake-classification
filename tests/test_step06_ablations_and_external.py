@@ -418,13 +418,16 @@ def test_step06_orchestrator_cli_warning_hygiene_and_colab_notebook() -> None:
     for tok in ("data.tar.gz", "df40_val_hf", "run_step06_pipeline", "step06_ablation_and_external_report.md", "PYTHONUNBUFFERED"):
         assert tok in joined, f"Missing token {tok} in Step 6 Colab notebook."
 
-    # Guard against PyTorch-only VisionBackboneWrapper / scheduler API mismatches!
+    # Guard against PyTorch-only VisionBackboneWrapper / scheduler / open_clip 3.x API mismatches!
     s02_src = (REPO_ROOT / "src/deepfake_gen/step06_ablations_and_external_eval/s02_controlled_ablations_lora_and_calibration.py").read_text(encoding="utf-8")
     s03_src = (REPO_ROOT / "src/deepfake_gen/step06_ablations_and_external_eval/s03_external_dataset_builder_and_eval.py").read_text(encoding="utf-8")
     assert "bb.device" not in s02_src and "bb.device" not in s03_src
     assert "scheduler.lr_at(" not in s02_src
     assert "scheduler.lr_at_epoch(" in s02_src
     assert "backbone_wrapper.model" not in s02_src
+    assert "register_parametrization" in s02_src
+    assert "LoRAInProjParametrization" in s02_src
+    assert "isinstance(attn, nn.MultiheadAttention)" not in s02_src
 
 
 def test_step06_unnormalized_ablations_do_not_inherit_logit_scale_or_ua_loss(tmp_path: Path) -> None:

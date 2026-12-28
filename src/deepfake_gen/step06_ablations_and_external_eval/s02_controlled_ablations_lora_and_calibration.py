@@ -206,92 +206,51 @@ class LoRAQKVLinear(_BaseModule):  # type: ignore[misc]
         return base_out + delta
 
 
-class LoRAMultiheadAttention(_BaseModule):  # type: ignore[misc]
-    """Wraps ``nn.MultiheadAttention`` (open_clip CLIP ViT-L/14) with LoRA on Q & V rows of in_proj."""
+class LoRAInProjParametrization(_BaseModule):  # type: ignore[misc]
+    """PyTorch parametrization adding low-rank Q & V updates to any fused ``(3*D, D)`` ``in_proj_weight``.
 
-    def __init__(
-        self,
-        base_mha: Any,
-        rank: int = 4,
-        alpha: float = 8.0,
-    ) -> None:
+    Works natively on BOTH ``open_clip.transformer.Attention`` (open-clip-torch >= 2.26 / 3.x)
+    AND ``nn.MultiheadAttention`` without overriding ``forward()``, return conventions,
+    ``batch_first``, FlashAttention/SDPA, or ``torch.amp.autocast(bfloat16)``.
+    """
+
+    def __init__(self, dim: int, rank: int = 4, alpha: float = 8.0) -> None:
         super().__init__()
-        self.base = base_mha
-        for p in self.base.parameters():
-            p.requires_grad = False
-        self.embed_dim = int(base_mha.embed_dim)
-        self.num_heads = int(base_mha.num_heads)
-        self.dropout = float(getattr(base_mha, "dropout", 0.0))
-        self.batch_first = bool(getattr(base_mha, "batch_first", False))
+        self.dim = int(dim)
         self.rank = int(rank)
         self.scaling = float(alpha) / max(1, self.rank)
-
-        self.lora_a_q = nn.Parameter(torch.empty(self.rank, self.embed_dim))
-        self.lora_b_q = nn.Parameter(torch.zeros(self.embed_dim, self.rank))
-        self.lora_a_v = nn.Parameter(torch.empty(self.rank, self.embed_dim))
-        self.lora_b_v = nn.Parameter(torch.zeros(self.embed_dim, self.rank))
+        self.lora_a_q = nn.Parameter(torch.empty(self.rank, self.dim))
+        self.lora_b_q = nn.Parameter(torch.zeros(self.dim, self.rank))
+        self.lora_a_v = nn.Parameter(torch.empty(self.rank, self.dim))
+        self.lora_b_v = nn.Parameter(torch.zeros(self.dim, self.rank))
         nn.init.kaiming_uniform_(self.lora_a_q, a=math.sqrt(5.0))
         nn.init.kaiming_uniform_(self.lora_a_v, a=math.sqrt(5.0))
 
-    def forward(
-        self,
-        query: Any,
-        key: Any = None,
-        value: Any = None,
-        key_padding_mask: Any = None,
-        need_weights: bool = True,
-        attn_mask: Any = None,
-        average_attn_weights: bool = True,
-        is_causal: bool = False,
-        **kwargs: Any,
-    ) -> tuple[Any, Any]:
-        del kwargs
-        q = query
-        k = query if key is None else key
-        v = query if value is None else value
-        if self.batch_first:
-            q = q.transpose(1, 0)
-            k = k.transpose(1, 0)
-            v = v.transpose(1, 0)
-
-        target_dtype = q.dtype
-        target_dev = q.device
-        w_base = self.base.in_proj_weight.to(device=target_dev, dtype=target_dtype)
-        dq = (self.lora_b_q.to(target_dtype) @ self.lora_a_q.to(target_dtype)) * self.scaling
-        dv = (self.lora_b_v.to(target_dtype) @ self.lora_a_v.to(target_dtype)) * self.scaling
+    def forward(self, weight: Any) -> Any:
+        dev, dt = weight.device, weight.dtype
+        dq = (self.lora_b_q.to(device=dev, dtype=dt) @ self.lora_a_q.to(device=dev, dtype=dt)) * self.scaling
+        dv = (self.lora_b_v.to(device=dev, dtype=dt) @ self.lora_a_v.to(device=dev, dtype=dt)) * self.scaling
         zeros_k = torch.zeros_like(dq)
-        delta_w = torch.cat([dq, zeros_k, dv], dim=0).to(device=target_dev, dtype=target_dtype)
-        w_eff = w_base + delta_w
+        return weight + torch.cat([dq, zeros_k, dv], dim=0)
 
-        in_bias = self.base.in_proj_bias.to(device=target_dev, dtype=target_dtype) if self.base.in_proj_bias is not None else None
-        out_w = self.base.out_proj.weight.to(device=target_dev, dtype=target_dtype)
-        out_b = self.base.out_proj.bias.to(device=target_dev, dtype=target_dtype) if self.base.out_proj.bias is not None else None
-        eff_mask = attn_mask.to(device=target_dev, dtype=target_dtype) if (attn_mask is not None and attn_mask.is_floating_point()) else attn_mask
 
-        out, weights = F.multi_head_attention_forward(
-            query=q,
-            key=k.to(dtype=target_dtype),
-            value=v.to(dtype=target_dtype),
-            embed_dim_to_check=self.embed_dim,
-            num_heads=self.num_heads,
-            in_proj_weight=w_eff,
-            in_proj_bias=in_bias,
-            bias_k=self.base.bias_k,
-            bias_v=self.base.bias_v,
-            add_zero_attn=self.base.add_zero_attn,
-            dropout_p=self.dropout if self.training else 0.0,
-            out_proj_weight=out_w,
-            out_proj_bias=out_b,
-            training=self.training,
-            key_padding_mask=key_padding_mask,
-            need_weights=need_weights,
-            attn_mask=eff_mask,
-            average_attn_weights=average_attn_weights,
-            is_causal=is_causal,
-        )
-        if self.batch_first:
-            out = out.transpose(1, 0)
-        return out, weights
+class LoRAWeightParametrization(_BaseModule):  # type: ignore[misc]
+    """PyTorch parametrization adding low-rank ``(B @ A) * scaling`` to a single ``(out_f, in_f)`` weight."""
+
+    def __init__(self, out_features: int, in_features: int, rank: int = 4, alpha: float = 8.0) -> None:
+        super().__init__()
+        self.out_features = int(out_features)
+        self.in_features = int(in_features)
+        self.rank = int(rank)
+        self.scaling = float(alpha) / max(1, self.rank)
+        self.lora_a = nn.Parameter(torch.empty(self.rank, self.in_features))
+        self.lora_b = nn.Parameter(torch.zeros(self.out_features, self.rank))
+        nn.init.kaiming_uniform_(self.lora_a, a=math.sqrt(5.0))
+
+    def forward(self, weight: Any) -> Any:
+        dev, dt = weight.device, weight.dtype
+        delta = (self.lora_b.to(device=dev, dtype=dt) @ self.lora_a.to(device=dev, dtype=dt)) * self.scaling
+        return weight + delta
 
 
 def inject_lora_qv_into_backbone(
@@ -300,52 +259,92 @@ def inject_lora_qv_into_backbone(
     alpha: float = 8.0,
     dropout: float = 0.05,
 ) -> int:
-    """Inject LoRA Q/V adapters into every ViT transformer block of a ``VisionBackboneWrapper``."""
+    """Inject LoRA Q/V adapters into every ViT attention block of a ``VisionBackboneWrapper``.
+
+    Supports all ViT attention implementations automatically:
+      1) ``open_clip`` 3.x ``Attention`` & 2.x ``nn.MultiheadAttention`` (fused ``in_proj_weight`` ``(3*D, D)``)
+      2) ``open_clip`` separate ``q_proj_weight`` & ``v_proj_weight`` parameters
+      3) ``timm`` DINOv2 / ViT (fused ``attn.qkv`` ``nn.Linear(D, 3*D)``)
+      4) HuggingFace CLIP (``q_proj`` & ``v_proj``) and HuggingFace DINOv2 (``query`` & ``value``)
+    """
     backbone_wrapper.freeze_all()
     # VisionBackboneWrapper exposes `.encoder` (fall back to `.model` only for generic mocks).
     model = getattr(backbone_wrapper, "encoder", getattr(backbone_wrapper, "model", backbone_wrapper))
+    parametrize = torch.nn.utils.parametrize
     n_injected = 0
 
-    # 1) timm-style ViT blocks (`blocks[i].attn.qkv`)
-    if hasattr(model, "blocks"):
-        for blk in model.blocks:
-            attn = getattr(blk, "attn", None)
-            if attn is not None and hasattr(attn, "qkv") and isinstance(attn.qkv, nn.Linear):
-                attn.qkv = LoRAQKVLinear(attn.qkv, rank=rank, alpha=alpha, dropout=dropout)
-                n_injected += 1
+    for mod_name, mod in list(model.named_modules()):
+        if "parametrizations" in mod_name or isinstance(
+            mod, (LoRALinear, LoRAQKVLinear, LoRAInProjParametrization, LoRAWeightParametrization)
+        ):
+            continue
 
-    # 2) open_clip-style ViT blocks (`transformer.resblocks[i].attn`)
-    if n_injected == 0 and hasattr(model, "transformer") and hasattr(model.transformer, "resblocks"):
-        for blk in model.transformer.resblocks:
-            attn = getattr(blk, "attn", None)
-            if isinstance(attn, nn.MultiheadAttention) and attn.in_proj_weight is not None:
-                blk.attn = LoRAMultiheadAttention(attn, rank=rank, alpha=alpha)
-                n_injected += 1
-            elif attn is not None and hasattr(attn, "qkv") and isinstance(attn.qkv, nn.Linear):
-                attn.qkv = LoRAQKVLinear(attn.qkv, rank=rank, alpha=alpha, dropout=dropout)
-                n_injected += 1
+        # 1) Fused in_proj_weight (3*D, D): open_clip 3.x Attention, open_clip 2.x nn.MultiheadAttention, etc.
+        raw_params = getattr(mod, "_parameters", {})
+        in_proj_w = raw_params.get("in_proj_weight", None)
+        if in_proj_w is not None and in_proj_w.ndim == 2 and in_proj_w.shape[0] == 3 * in_proj_w.shape[1]:
+            dim = int(in_proj_w.shape[1])
+            p_mod = LoRAInProjParametrization(dim=dim, rank=rank, alpha=alpha).to(
+                device=in_proj_w.device, dtype=torch.float32
+            )
+            parametrize.register_parametrization(mod, "in_proj_weight", p_mod)
+            n_injected += 1
+            continue
 
-    # 3) HuggingFace CLIP (`vision_model.encoder.layers[i].self_attn.{q_proj,v_proj}`)
-    if n_injected == 0 and hasattr(model, "vision_model") and hasattr(model.vision_model, "encoder"):
-        for layer in model.vision_model.encoder.layers:
-            sa = getattr(layer, "self_attn", None)
-            if sa is not None and isinstance(getattr(sa, "q_proj", None), nn.Linear) and isinstance(getattr(sa, "v_proj", None), nn.Linear):
-                sa.q_proj = LoRALinear(sa.q_proj, rank=rank, alpha=alpha, dropout=dropout)
-                sa.v_proj = LoRALinear(sa.v_proj, rank=rank, alpha=alpha, dropout=dropout)
-                n_injected += 1
+        # 2) Separate q_proj_weight & v_proj_weight Parameter tensors (open_clip cross/split Attention)
+        qw = raw_params.get("q_proj_weight", None)
+        vw = raw_params.get("v_proj_weight", None)
+        if qw is not None and vw is not None and qw.ndim == 2 and vw.ndim == 2:
+            pq = LoRAWeightParametrization(qw.shape[0], qw.shape[1], rank=rank, alpha=alpha).to(
+                device=qw.device, dtype=torch.float32
+            )
+            pv = LoRAWeightParametrization(vw.shape[0], vw.shape[1], rank=rank, alpha=alpha).to(
+                device=vw.device, dtype=torch.float32
+            )
+            parametrize.register_parametrization(mod, "q_proj_weight", pq)
+            parametrize.register_parametrization(mod, "v_proj_weight", pv)
+            n_injected += 1
+            continue
 
-    # 4) HuggingFace DINOv2 (`encoder.layer[i].attention.attention.{query,value}`)
-    if n_injected == 0 and hasattr(model, "encoder") and hasattr(model.encoder, "layer"):
-        for layer in model.encoder.layer:
-            sa = getattr(getattr(layer, "attention", None), "attention", None)
-            if sa is not None and isinstance(getattr(sa, "query", None), nn.Linear) and isinstance(getattr(sa, "value", None), nn.Linear):
-                sa.query = LoRALinear(sa.query, rank=rank, alpha=alpha, dropout=dropout)
-                sa.value = LoRALinear(sa.value, rank=rank, alpha=alpha, dropout=dropout)
-                n_injected += 1
+        # 3) timm-style fused Linear `qkv` (D -> 3*D)
+        qkv = getattr(mod, "qkv", None)
+        if isinstance(qkv, nn.Linear) and int(qkv.out_features) == 3 * int(qkv.in_features):
+            mod.qkv = LoRAQKVLinear(qkv, rank=rank, alpha=alpha, dropout=dropout).to(
+                device=qkv.weight.device, dtype=torch.float32
+            )
+            n_injected += 1
+            continue
+
+        # 4) HuggingFace CLIP (`q_proj`, `v_proj`) or DINOv2 (`query`, `value`) separate nn.Linear projections
+        q_lin = getattr(mod, "q_proj", None)
+        v_lin = getattr(mod, "v_proj", None)
+        if isinstance(q_lin, nn.Linear) and isinstance(v_lin, nn.Linear):
+            mod.q_proj = LoRALinear(q_lin, rank=rank, alpha=alpha, dropout=dropout).to(
+                device=q_lin.weight.device, dtype=torch.float32
+            )
+            mod.v_proj = LoRALinear(v_lin, rank=rank, alpha=alpha, dropout=dropout).to(
+                device=v_lin.weight.device, dtype=torch.float32
+            )
+            n_injected += 1
+            continue
+
+        q_hf = getattr(mod, "query", None)
+        v_hf = getattr(mod, "value", None)
+        if isinstance(q_hf, nn.Linear) and isinstance(v_hf, nn.Linear):
+            mod.query = LoRALinear(q_hf, rank=rank, alpha=alpha, dropout=dropout).to(
+                device=q_hf.weight.device, dtype=torch.float32
+            )
+            mod.value = LoRALinear(v_hf, rank=rank, alpha=alpha, dropout=dropout).to(
+                device=v_hf.weight.device, dtype=torch.float32
+            )
+            n_injected += 1
+            continue
 
     if n_injected == 0:
+        sample_mods = [(n, type(m).__name__, list(getattr(m, "_parameters", {}).keys())) for n, m in list(model.named_modules())[:20]]
         raise RuntimeError(
-            f"Could not find supported ViT attention modules to inject LoRA Q/V in {type(model).__name__}."
+            f"Could not find supported ViT attention modules to inject LoRA Q/V in {type(model).__name__}. "
+            f"Sample modules: {sample_mods[:8]}"
         )
     return n_injected
 
