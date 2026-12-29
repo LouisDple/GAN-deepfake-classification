@@ -1,0 +1,423 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Détection de deepfakes GAN — Présentation finale (Étapes 1 à 6.5)</title>
+<style>
+  :root {
+    --navy:#0F172A; --navy-mid:#1E293B; --slate:#334155; --muted:#64748B;
+    --border:#CBD5E1; --grid:#E2E8F0; --bg:#F8FAFC; --white:#FFFFFF;
+    --blue:#2563EB; --blue-l:#DBEAFE; --emerald:#059669; --emerald-l:#D1FAE5;
+    --amber:#D97706; --amber-l:#FEF3C7; --crimson:#DC2626; --crimson-l:#FEE2E2;
+    --purple:#7C3AED; --purple-l:#EDE9FE; --teal:#0D9488;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "DejaVu Sans", sans-serif;
+    background: #020617; color: var(--navy);
+    height: 100vh; display: flex; flex-direction: column; align-items: center; justify-content: center;
+    overflow: hidden;
+  }
+  .stage {
+    position: relative; width: min(96vw, calc(91vh * 16 / 9)); aspect-ratio: 16 / 9;
+    box-shadow: 0 24px 64px rgba(0,0,0,0.55); border-radius: 12px; overflow: hidden; background: var(--bg);
+  }
+  .slide {
+    display: none; position: absolute; inset: 0; padding: 28px 38px 38px;
+    background: var(--bg); flex-direction: column; justify-content: space-between;
+  }
+  .slide.active { display: flex; }
+  .slide-dark {
+    background: linear-gradient(135deg, #0F172A 0%, #1E293B 60%, #172554 100%);
+    color: var(--white);
+  }
+  .slide::before {
+    content:""; position:absolute; top:0; left:0; right:0; height:5px;
+    background: linear-gradient(90deg, var(--blue), var(--emerald), var(--purple));
+  }
+  .s-head { margin-bottom: 10px; }
+  .pill {
+    display:inline-block; font-size:0.72vw; font-weight:700; letter-spacing:0.08em;
+    color: var(--blue); background: var(--blue-l); padding: 4px 11px; border-radius: 999px; margin-bottom: 7px;
+  }
+  .pill-dark { background: rgba(59,130,246,0.22); color: #93C5FD; }
+  .s-head h2 { font-size: clamp(18px, 1.85vw, 28px); font-weight: 800; color: var(--navy); line-height: 1.18; }
+  .s-foot {
+    position:absolute; bottom:9px; left:38px; right:38px; display:flex; justify-content:space-between;
+    font-size: 0.72vw; color: var(--muted); border-top: 1px solid var(--grid); padding-top: 5px;
+  }
+  .slide-dark .s-foot { color:#94A3B8; border-top-color: rgba(255,255,255,0.14); }
+
+  /* Hero */
+  .hero-wrap { display:flex; flex-direction:column; justify-content:center; height:94%; padding: 0 22px; }
+  .hero-title { font-size: clamp(28px, 3.4vw, 52px); font-weight:850; line-height:1.12; margin: 12px 0 14px; color:#FFF; }
+  .hero-sub { font-size: clamp(14px, 1.35vw, 20px); color:#CBD5E1; max-width:85%; margin-bottom: 30px; line-height:1.4; }
+  .kpi-row { display:grid; grid-template-columns: repeat(3, 1fr); gap: 18px; margin-bottom: 24px; }
+  .kpi-card {
+    background: rgba(255,255,255,0.08); border: 1px solid rgba(255,255,255,0.16);
+    border-top: 4px solid var(--blue); border-radius: 12px; padding: 18px 20px;
+  }
+  .kpi-emerald { border-top-color:#34D399; } .kpi-purple { border-top-color:#A78BFA; }
+  .kpi-val { font-size: clamp(20px, 2.0vw, 31px); font-weight:850; color:#FFF; margin-bottom:4px; }
+  .kpi-lbl { font-size: clamp(12px, 1.0vw, 15px); font-weight:700; color:#93C5FD; margin-bottom:6px; }
+  .kpi-emerald .kpi-lbl { color:#6EE7B7; } .kpi-purple .kpi-lbl { color:#DDD6FE; }
+  .kpi-sub { font-size: clamp(11px, 0.88vw, 13.5px); color:#CBD5E1; line-height:1.35; }
+  .hero-meta { font-size: clamp(11px, 0.88vw, 13.5px); color:#94A3B8; }
+
+  /* Figure right */
+  .grid-fig-right { display:grid; grid-template-columns: 1.55fr 0.92fr; gap: 22px; flex:1; align-items:center; min-height:0; padding-bottom: 12px; }
+  .col-img { display:flex; flex-direction:column; align-items:center; justify-content:center; height:100%; min-height:0; }
+  .col-img img { max-width:100%; max-height: 91%; object-fit:contain; border-radius:8px; border:1px solid var(--grid); background:#FFF; padding:4px; }
+  .fig-cap { font-size:0.72vw; color:var(--muted); margin-top:5px; font-style:italic; text-align:center; }
+  .col-text { display:flex; flex-direction:column; justify-content:center; gap:16px; }
+  .clean-list { list-style:none; display:flex; flex-direction:column; gap:11px; }
+  .clean-list li {
+    background:#FFF; border:1px solid var(--grid); border-left:4px solid var(--blue);
+    border-radius:8px; padding:10px 13px; display:flex; flex-direction:column; gap:3px;
+  }
+  .b-key { font-size: clamp(11.5px, 0.98vw, 15px); font-weight:800; color:var(--navy); }
+  .b-txt { font-size: clamp(11px, 0.88vw, 13.5px); color:var(--slate); line-height:1.32; }
+
+  /* Figure top */
+  .top-img-wrap { height: 59%; max-height: 59%; display:flex; align-items:center; justify-content:center; overflow:hidden; margin-bottom:8px; }
+  .top-img-wrap img { max-width:100%; max-height:100%; height:100%; width:auto; object-fit:contain; border-radius:8px; border:1px solid var(--grid); background:#FFF; padding:3px; }
+  .mini-bullet-row { display:grid; gap:10px; margin-bottom:8px; }
+  .mini-bullet {
+    background:#FFF; border:1px solid var(--grid); border-top:3px solid var(--blue);
+    border-radius:7px; padding:7px 11px; display:flex; flex-direction:column; gap:2px;
+  }
+  .mini-bullet strong { font-size: clamp(11px, 0.88vw, 13.5px); color:var(--navy); }
+  .mini-bullet span { font-size: clamp(10px, 0.78vw, 12px); color:var(--slate); line-height:1.25; }
+
+  /* So what */
+  .sowhat {
+    background: var(--emerald-l); border-left: 4px solid var(--emerald);
+    border-radius: 8px; padding: 9px 13px; display:flex; flex-direction:column; gap:3px;
+  }
+  .sowhat-bar { flex-direction:row; align-items:center; gap:12px; margin-bottom:10px; }
+  .sw-tag {
+    font-size: clamp(10px, 0.78vw, 12px); font-weight:850; text-transform:uppercase;
+    letter-spacing:0.06em; color: var(--emerald); white-space:nowrap;
+  }
+  .sowhat p { font-size: clamp(10.5px, 0.85vw, 13px); color:#064E3B; line-height:1.32; font-weight:600; }
+
+  /* Cards + Table (Slide 5) */
+  .cards-4 { display:grid; grid-template-columns:repeat(4,1fr); gap:12px; margin-bottom:14px; }
+  .info-card { background:#FFF; border:1px solid var(--grid); border-top:4px solid var(--blue); border-radius:9px; padding:12px 13px; }
+  .border-emerald { border-top-color:var(--emerald); } .border-amber { border-top-color:var(--amber); } .border-purple { border-top-color:var(--purple); }
+  .info-card h4 { font-size: clamp(12px, 0.96vw, 14.5px); font-weight:800; color:var(--navy); margin-bottom:5px; }
+  .info-card p { font-size: clamp(10.5px, 0.82vw, 12.5px); color:var(--slate); line-height:1.35; }
+  .clean-table { width:100%; border-collapse:collapse; background:#FFF; border-radius:8px; overflow:hidden; margin-bottom:12px; border:1px solid var(--grid); }
+  .clean-table th { background:var(--navy); color:#FFF; text-align:left; padding:9px 12px; font-size: clamp(10.5px,0.85vw,13px); }
+  .clean-table td { padding:8px 12px; border-bottom:1px solid var(--grid); font-size: clamp(10.5px,0.84vw,12.8px); color:var(--slate); }
+  .clean-table tr:nth-child(even) td { background:#F8FAFC; }
+  .clean-table td:first-child { font-weight:750; color:var(--navy); }
+
+  /* Three pillars (Slide 6) */
+  .pillars-3 { display:grid; grid-template-columns:repeat(3,1fr); gap:16px; flex:1; align-items:stretch; margin: 6px 0 12px; }
+  .pillar-card { background:#FFF; border:1px solid var(--grid); border-top:5px solid var(--blue); border-radius:11px; padding:16px; display:flex; flex-direction:column; gap:10px; }
+  .pillar-crimson { border-top-color:var(--crimson); } .pillar-emerald { border-top-color:var(--emerald); }
+  .pillar-top h3 { font-size: clamp(14px, 1.2vw, 18.5px); font-weight:850; color:var(--navy); }
+  .pillar-top span { font-size: clamp(11px, 0.84vw, 13px); color:var(--muted); font-weight:600; }
+  .pillar-badge { display:inline-block; align-self:flex-start; font-size: clamp(10.5px, 0.82vw, 12.5px); font-weight:800; padding:4px 10px; border-radius:999px; background:var(--blue-l); color:var(--blue); }
+  .pillar-crimson .pillar-badge { background:var(--crimson-l); color:var(--crimson); }
+  .pillar-emerald .pillar-badge { background:var(--emerald-l); color:var(--emerald); }
+  .pillar-card ul { padding-left:18px; display:flex; flex-direction:column; gap:9px; font-size: clamp(11.5px, 0.92vw, 14px); color:var(--slate); line-height:1.35; }
+  .glossary-box { background:#EFF6FF; border:1px solid #BFDBFE; color:#1E3A8A; border-radius:8px; padding:8px 14px; font-size: clamp(10px, 0.8vw, 12px); margin-bottom:10px; }
+
+  /* Two blocks (Slide 7) */
+  .two-blocks { display:grid; grid-template-columns:1fr 1fr; gap:18px; flex:1; margin:6px 0 12px; }
+  .block-panel { background:#FFF; border:1px solid var(--grid); border-top:5px solid var(--blue); border-radius:11px; padding:16px 20px; }
+  .block-purple { border-top-color:var(--purple); }
+  .block-panel h3 { font-size: clamp(13px, 1.15vw, 17px); font-weight:850; margin-bottom:12px; color:var(--navy); }
+  .block-panel ul { list-style:none; display:flex; flex-direction:column; gap:9px; }
+  .block-panel li { background:#F8FAFC; border:1px solid var(--grid); border-radius:7px; padding:8px 11px; font-size: clamp(10.8px, 0.86vw, 13.2px); color:var(--slate); line-height:1.32; }
+  .block-panel li strong { color:var(--navy); }
+
+  /* Limits matrix (Slide 14) */
+  .lim-grid { display:flex; flex-direction:column; gap:10px; flex:1; justify-content:center; margin-bottom:10px; }
+  .lim-row { display:grid; grid-template-columns:1fr 34px 1fr; gap:10px; align-items:center; }
+  .lim-left { background:#FEF2F2; border:1px solid #FECACA; border-left:4px solid var(--crimson); border-radius:8px; padding:10px 14px; display:flex; flex-direction:column; gap:3px; }
+  .lim-left strong { font-size: clamp(12px, 0.94vw, 14.5px); color:#991B1B; }
+  .lim-left span { font-size: clamp(10.5px, 0.82vw, 12.6px); color:#7F1D1D; line-height:1.3; }
+  .lim-arrow { text-align:center; font-size:1.5vw; font-weight:800; color:var(--muted); }
+  .lim-right { background:#F0FDF4; border:1px solid #BBF7D0; border-left:4px solid var(--emerald); border-radius:8px; padding:10px 14px; display:flex; flex-direction:column; gap:3px; }
+  .prio-tag { font-size: clamp(10.5px, 0.82vw, 12.4px); font-weight:850; color:#065F46; }
+  .lim-right > span:last-child { font-size: clamp(10.5px, 0.82vw, 12.6px); color:#14532D; line-height:1.3; }
+
+  /* Closing (Slide 15) */
+  .closing-wrap { display:flex; flex-direction:column; justify-content:center; height:93%; }
+  .closing-title { font-size: clamp(22px, 2.25vw, 34px); font-weight:850; color:#FFF; margin:8px 0 22px; }
+  .take-grid { display:grid; grid-template-columns:repeat(4,1fr); gap:14px; margin-bottom:22px; }
+  .take-card { background:rgba(255,255,255,0.08); border:1px solid rgba(255,255,255,0.16); border-top:4px solid var(--blue); border-radius:11px; padding:16px; }
+  .take-crimson { border-top-color:#F87171; } .take-emerald { border-top-color:#34D399; } .take-purple { border-top-color:#A78BFA; }
+  .take-num { font-size: clamp(20px, 1.8vw, 28px); font-weight:900; color:#93C5FD; margin-bottom:6px; }
+  .take-crimson .take-num { color:#FCA5A5; } .take-emerald .take-num { color:#6EE7B7; } .take-purple .take-num { color:#DDD6FE; }
+  .take-card h3 { font-size: clamp(13px, 1.05vw, 16px); color:#FFF; margin-bottom:6px; }
+  .take-card p { font-size: clamp(11px, 0.84vw, 12.8px); color:#CBD5E1; line-height:1.36; }
+  .rec-banner { background:rgba(16,185,129,0.2); border:1px solid #34D399; border-radius:10px; padding:13px 18px; color:#ECFDF5; font-size: clamp(11.5px, 0.94vw, 14.5px); line-height:1.4; margin-bottom:16px; }
+  .closing-cta { font-size: clamp(13px, 1.1vw, 16.5px); color:#93C5FD; font-weight:700; text-align:center; }
+
+  /* Barre de contrôle */
+  .controls {
+    margin-top: 8px; display:flex; align-items:center; gap:10px; color:#CBD5E1; font-size:12.5px;
+  }
+  .controls button {
+    background:#1E293B; color:#F8FAFC; border:1px solid #334155; border-radius:6px;
+    padding:5px 12px; cursor:pointer; font-size:12px; font-weight:600;
+  }
+  .controls button:hover { background:#334155; }
+  .progress { width:180px; height:5px; background:#1E293B; border-radius:99px; overflow:hidden; }
+  .progress-bar { height:100%; background:linear-gradient(90deg,var(--blue),var(--emerald)); width:6.6%; transition:width 0.25s; }
+
+  /* Notes présentateur */
+  .notes-drawer {
+    display:none; position:fixed; bottom:0; left:0; right:0; max-height:30vh; overflow-y:auto;
+    background:#0F172A; color:#F1F5F9; border-top:3px solid var(--blue); padding:14px 28px; z-index:40;
+    box-shadow:0 -12px 30px rgba(0,0,0,0.45);
+  }
+  .notes-drawer.open { display:block; }
+  .notes-drawer h4 { color:#93C5FD; font-size:12px; text-transform:uppercase; letter-spacing:0.06em; margin-bottom:6px; }
+  .notes-drawer p { font-size:14px; line-height:1.5; max-width:1100px; }
+
+  /* Vue grille [O] */
+  .overview {
+    display:none; position:fixed; inset:0; background:rgba(2,6,23,0.94); z-index:50;
+    padding:28px; overflow-y:auto;
+  }
+  .overview.open { display:block; }
+  .ov-grid { display:grid; grid-template-columns:repeat(5, 1fr); gap:12px; max-width:1280px; margin:16px auto; }
+  .ov-item {
+    background:#1E293B; border:1px solid #334155; border-radius:8px; padding:12px; color:#F8FAFC;
+    cursor:pointer; text-align:left; min-height:86px;
+  }
+  .ov-item:hover, .ov-item.current { border-color:#60A5FA; background:#172554; }
+  .ov-num { font-size:11px; color:#93C5FD; font-weight:800; margin-bottom:4px; }
+  .ov-t { font-size:12px; line-height:1.3; }
+
+  @page { size: 297mm 167mm; margin: 0; }
+  @media print {
+    body { background:#FFF; height:auto; overflow:visible; display:block; }
+    .controls, .notes-drawer, .overview { display:none !important; }
+    .stage { width:297mm; height:auto; aspect-ratio:auto; box-shadow:none; border-radius:0; overflow:visible; }
+    .slide { display:flex !important; position:relative; width:297mm; height:167mm; overflow:hidden; page-break-after:always; break-after:page; padding: 18px 34px 28px; }
+    .s-head h2 { font-size: 21px; }
+    .top-img-wrap { height:85mm; max-height:85mm; margin-bottom:6px; flex:none; }
+    .top-img-wrap img { max-height:82mm; height:82mm; width:auto; max-width:100%; }
+  }
+</style>
+</head>
+<body>
+  <main class="stage" id="stage">
+    <section class="slide slide-dark" data-slide="1" data-title="Détecter les deepfakes faciaux au-delà des illusions" data-notes="Bienvenue à tous. Aujourd&#x27;hui, je vous raconte l&#x27;intégralité de notre projet de détection de deepfakes faciaux — c&#x27;est-à-dire des visages animés ou générés artificiellement par intelligence artificielle. Notre fil rouge est simple : obtenir un score de 100 % en laboratoire est très facile, mais construire un détecteur qui tient vraiment face à des photos compressées et à des IA jamais vues est beaucoup plus dur. Ces quinze diapositives retracent tout le chemin parcouru, de nos premières alertes méthodologiques jusqu&#x27;aux résultats finaux de l&#x27;Étape 6.5, en toute transparence — y compris là où nos modèles perdent du terrain. Question possible — « Pourquoi travailler sur 12 000 images plutôt que 70 000 ? » : parce que notre échantillon stratifié reproduit les proportions par outil à moins de 0,002 % près et la distribution de netteté des 69 988 images (test KS p = 0,93), tout en permettant des tests rigoureux et rapides.">
+            <div class="hero-wrap">
+              <div class="pill pill-dark">ACTE 1 · IDÉE &amp; ENJEU</div>
+              <h1 class="hero-title">Détecter les deepfakes faciaux<br>au-delà des illusions</h1>
+              <p class="hero-sub">De l&#x27;audit des raccourcis initiaux jusqu&#x27;au benchmark externe DF40 (Étapes 1 à 6.5)</p>
+              <div class="kpi-row"><div class="kpi-card kpi-blue"><div class="kpi-val">69 988 → 12 000</div><div class="kpi-lbl">Portraits vérifiés</div><div class="kpi-sub">Échantillon équilibré<br>0 fuite d&#x27;identité</div></div><div class="kpi-card kpi-emerald"><div class="kpi-val">50,5 % → 5,0 %</div><div class="kpi-lbl">Erreur sous JPEG</div><div class="kpi-sub">10× plus robuste que<br>ResNet-50 (seuil figé)</div></div><div class="kpi-card kpi-purple"><div class="kpi-val">13,1 % – 14,7 %</div><div class="kpi-lbl">Test externe DF40</div><div class="kpi-sub">Zéro-shot total (n = 2 000)<br>contre 29,1 % dans le papier</div></div></div>
+              <p class="hero-meta">Projet Machine Learning · Classification de deepfakes GAN &amp; face reenactment · Dataset HQReenact &amp; DF40</p>
+            </div><footer class="s-foot"><span>Détection de deepfakes GAN · HQReenact &amp; DF40</span><span>1 / 15</span></footer></section><section class="slide" data-slide="2" data-title="Un détecteur utile doit piéger des IA inconnues, pas réciter ses exemples" data-notes="Avant de parler d&#x27;algorithmes, regardons simplement les images. À l&#x27;écran, vous voyez un vrai portrait issu de la base FFHQ, sa version volontairement floutée pour nos tests de contrôle, et cinq faux produits par des IA de réanimation faciale (face reenactment : on transfère l&#x27;expression d&#x27;une personne sur le visage d&#x27;une autre). Cinq outils reposent sur le « warping » (déformation des pixels) et un seul — HyperReenact — utilise StyleGAN2 (reconstruction par réseau latent). Regardez surtout deux détails qui comptent pour la suite : les faux sont beaucoup plus doux que les vrais, et la case bordée de rouge en haut à droite est un fichier HyperReenact totalement raté (bruit gris statique). Question possible — « Pourquoi ne pas utiliser les images upscalées 1024×1024 du papier original ? » : parce que le logiciel de restauration GPEN1024 ajoute sa propre signature visuelle, ce qui masque les traces réelles des générateurs.">
+            <div class="s-head"><span class="pill">ACTE 1 · IDÉE &amp; ENJEU</span><h2>Un détecteur utile doit piéger des IA inconnues, pas réciter ses exemples</h2></div>
+            <div class="grid-fig-right">
+              <div class="col-img">
+                <img src="figures/fig01_corpus_visages_fr.png" alt="Un détecteur utile doit piéger des IA inconnues, pas réciter ses exemples" />
+                <div class="fig-cap">Mosaïque réelle extraite du corpus HQReenact (256×256 non upscalé).</div>
+              </div>
+              <div class="col-text">
+                <ul class="clean-list"><li><span class="b-key">Défi réel</span><span class="b-txt">Les faux de demain viendront de générateurs absents de l&#x27;entraînement.</span></li><li><span class="b-key">Notre terrain</span><span class="b-txt">6 générateurs répartis en 2 familles : warping et StyleGAN2.</span></li><li><span class="b-key">Exigence clé</span><span class="b-txt">Réglages de départ honnêtes sur images brutes non restaurées.</span></li></ul>
+                <div class="sowhat"><span class="sw-tag">Et alors ?</span><p>On voit dès l&#x27;œil nu que les vrais portraits (en haut à gauche) sont nettement plus nets que les faux, et qu&#x27;environ 6,3 % des rendus HyperReenact sont du bruit gris corrompu : cela prouve qu&#x27;il faut auditer les images avant d&#x27;entraîner le moindre modèle.</p></div>
+              </div>
+            </div><footer class="s-foot"><span>Détection de deepfakes GAN · HQReenact &amp; DF40</span><span>2 / 15</span></footer></section><section class="slide" data-slide="3" data-title="Nos premiers scores à 100 % cachaient trois raccourcis trompeurs" data-notes="Voici la découverte qui a orienté toute la suite du projet. Très tôt, nos modèles affichaient presque 100 % de réussite. Au lieu de crier victoire, nous avons joué au détective. À gauche : une simple formule mathématique de netteté (variance du laplacien, sans réseau de neurones) sépare vrais et faux à 98,1 % ! Dès qu&#x27;on floute légèrement les vrais pour égaler la douceur des faux, cette formule s&#x27;effondre à 57,5 % — presque un pile ou face. À droite : deux failles invisibles dans les scores globaux. D&#x27;abord, sur un générateur jamais vu (LIA), l&#x27;alarme verrouillée rate 13,3 % des faux en couche 12 et jusqu&#x27;à 40 % en couche 8. Ensuite, nos cartes d&#x27;attention montraient que l&#x27;IA regardait surtout le fond (83 % hors visage, contre 66,3 % pour un regard neutre). Question possible — « Comment un modèle peut-il avoir un score de classement parfait tout en ratant 40 % des faux ? » : imaginez classer des copies sans fixer la moyenne : tous les faux restent légèrement au-dessus des vrais, mais tombent sous la barre de décision fixée trop haut.">
+            <div class="s-head"><span class="pill">ACTE 1 · IDÉE &amp; ENJEU</span><h2>Nos premiers scores à 100 % cachaient trois raccourcis trompeurs</h2></div>
+            <div class="grid-fig-right">
+              <div class="col-img">
+                <img src="figures/fig02_piege_raccourcis_fr.png" alt="Nos premiers scores à 100 % cachaient trois raccourcis trompeurs" />
+                <div class="fig-cap">Résultats de l&#x27;audit initial (Phases 0–2) sur vrais bruts vs vrais floutés.</div>
+              </div>
+              <div class="col-text">
+                <ul class="clean-list"><li><span class="b-key">Raccourci netteté</span><span class="b-txt">Sans IA, la netteté seule atteint 98,8 % (vs 98,1 % en audit).</span></li><li><span class="b-key">Seuil fragile</span><span class="b-txt">Sur un outil inconnu (LIA), jusqu&#x27;à 40 % passent inaperçus.</span></li><li><span class="b-key">Regard biaisé</span><span class="b-txt">En Phase 1, 83 % de l&#x27;attention visait le décor.</span></li></ul>
+                <div class="sowhat"><span class="sw-tag">Et alors ?</span><p>Flouter légèrement les vrais portraits fait tomber le score de netteté de 98,8 % à 57,5 % (quasi hasard) : cela prouve qu&#x27;un score parfait en début de projet peut reposer sur une triche involontaire.</p></div>
+              </div>
+            </div><footer class="s-foot"><span>Détection de deepfakes GAN · HQReenact &amp; DF40</span><span>3 / 15</span></footer></section><section class="slide" data-slide="4" data-title="Six étapes progressives : verrouiller les données, geler, adapter, puis prouver" data-notes="Ce schéma résume l&#x27;ensemble du projet en un coup d&#x27;œil. Plutôt que de lancer un gigantesque réseau à l&#x27;aveugle, nous avons avancé par paliers vérifiables. Après le diagnostic des pièges, l&#x27;Étape 1 verrouille les données pour éliminer toute fuite d&#x27;identité. L&#x27;Étape 2 établit des références solides avec de grands modèles visuels totalement gelés (méthode Ojha, 2023). L&#x27;Étape 3 teste un réglage ultra-léger de 0,0345 % du modèle avec recadrage du visage et entraînements sous flou et compression (méthode GenD, 2025). Les Étapes 4 et 5 combinent CLIP et DINOv2 et inspectent où le modèle regarde vraiment. Enfin, les Étapes 6 et 6.5 jouent le rôle de juge final : ablations une variable à la fois, vrais portraits appariés FFHQ et test externe sur DF40. Question possible — « Pourquoi autant d&#x27;étapes au lieu de tester directement le meilleur modèle ? » : sans étapes intermédiaires, impossible de savoir si un gain vient du recadrage, des données, de l&#x27;algorithme ou d&#x27;un simple biais.">
+            <div class="s-head"><span class="pill">ACTE 2 · MÉTHODOLOGIE</span><h2>Six étapes progressives : verrouiller les données, geler, adapter, puis prouver</h2></div>
+            <div class="top-img-wrap">
+              <img src="figures/fig03_pipeline_etapes1_6_fr.png" alt="Six étapes progressives : verrouiller les données, geler, adapter, puis prouver" />
+            </div>
+            <div class="mini-bullet-row" style="grid-template-columns:repeat(3,1fr);"><div class="mini-bullet"><strong>Logique incrémentale</strong><span>Chaque étape corrige un défaut mesuré à l&#x27;étape précédente.</span></div><div class="mini-bullet"><strong>Frugalité GPU</strong><span>On réutilise les représentations gelées avant tout réglage léger.</span></div><div class="mini-bullet"><strong>Preuve causale</strong><span>L&#x27;Étape 6 isole chaque ingrédient sur le même protocole.</span></div></div>
+            <div class="sowhat sowhat-bar"><span class="sw-tag">Et alors ?</span><p>Ce pipeline évite la boîte noire : on passe d&#x27;un diagnostic des biais à un test externe zéro-shot sur DF40, en mesurant exactement combien chaque décision apporte — ou coûte.</p></div><footer class="s-foot"><span>Détection de deepfakes GAN · HQReenact &amp; DF40</span><span>4 / 15</span></footer></section><section class="slide" data-slide="5" data-title="Zéro fuite d&#x27;identité et seuil verrouillé : les règles d&#x27;un test honnête" data-notes="Cette diapositive explique les garde-fous mis en place dès l&#x27;Étape 1. En deepfake, une erreur classique consiste à découper les images au hasard : le même visage finit alors dans l&#x27;entraînement et dans le test, et le modèle mémorise simplement la personne au lieu de repérer la falsification. Nous avons donc séparé strictement les identités sources ET cibles. Deuxième règle cruciale : le seuil d&#x27;alarme — c&#x27;est-à-dire la frontière entre « vrai » et « faux » — est toujours fixé sur un générateur tenu à part, puis verrouillé. Regardez le tableau : nous ne nous contentons jamais du test facile (intra-domaine) ; nous imposons quatre épreuves graduées jusqu&#x27;au saut entre familles d&#x27;IA. Notez un point d&#x27;honnêteté sur « Cross-Family » : le sens warping → latent dispose de 5 600 images d&#x27;entraînement, tandis que le sens inverse n&#x27;en a que 1 400 (HyperReenact seul). Question possible — « Que signifie exactement D-EER ? » : c&#x27;est le taux d&#x27;erreur au point d&#x27;équilibre idéal où l&#x27;on commet autant de fausses alertes que de faux ratés.">
+            <div class="s-head"><span class="pill">ACTE 2 · MÉTHODOLOGIE</span><h2>Zéro fuite d&#x27;identité et seuil verrouillé : les règles d&#x27;un test honnête</h2></div>
+            <div class="cards-4"><div class="info-card border-blue"><h4>1. Aucune fuite d&#x27;identité</h4><p>12 000 images (8 400 train / 1 800 val / 1 800 test). Aucune personne source ou cible partagée entre groupes.</p></div><div class="info-card border-emerald"><h4>2. Échantillon fidèle</h4><p>Reproduit les 69 988 images totales : écart maximal de proportion par outil = 0,002 % (tests KS p &gt; 0,09).</p></div><div class="info-card border-amber"><h4>3. Seuil d&#x27;alarme figé</h4><p>Le seuil de décision est réglé sur un générateur de validation inédit, puis figé sans jamais regarder le test.</p></div><div class="info-card border-purple"><h4>4. Métriques réalistes</h4><p>En plus de l&#x27;AUROC (classement global), on mesure toujours D-EER (%) et l&#x27;erreur réelle à seuil verrouillé.</p></div></div>
+            <table class="clean-table"><thead><tr><th>Protocole d&#x27;évaluation</th><th>Ce qu&#x27;il simule</th><th>Difficulté</th><th>Folds évalués</th></tr></thead><tbody><tr><td>Intra-domaine (Tier 1)</td><td>Mêmes outils à l&#x27;entraînement et au test</td><td>Facile (référence papier)</td><td>6 générateurs vus</td></tr><tr><td>Transfert 1 → 5</td><td>Entraîné sur 1 seul outil, testé sur 5 inédits</td><td>Élevée</td><td>6 × 5 paires</td></tr><tr><td>LOAO imbriqué (4-1-1)</td><td>4 train / 1 val (seuil) / 1 test jamais vu</td><td>Très stricte</td><td>6 générateurs</td></tr><tr><td>Cross-Family</td><td>Warping ↔ StyleGAN2 (HyperReenact)</td><td>Changement de famille</td><td>2 folds asymétriques</td></tr></tbody></table>
+            <div class="glossary-box">Repères :  D-EER = taux d&#x27;erreur équilibré (fausses alertes = faux ratés)  ·  Fold = un découpage entraînement/test.</div>
+            <div class="sowhat sowhat-bar"><span class="sw-tag">Et alors ?</span><p>En combinant séparation stricte par identité et seuil figé sur validation inédite, les scores ne peuvent plus être gonflés artificiellement par mémorisation des visages ou réglage triché.</p></div><footer class="s-foot"><span>Détection de deepfakes GAN · HQReenact &amp; DF40</span><span>5 / 15</span></footer></section><section class="slide" data-slide="6" data-title="Réglage chirurgical de 0,03 % du modèle : garder la culture générale, gagner l&#x27;armure" data-notes="Comment passer d&#x27;une photo à une décision fiable ? Nous avons confronté trois philosophies très différentes. À gauche, l&#x27;approche classique (ResNet-50) : on réentraîne tout le réseau sur nos images brutes. C&#x27;est rapide en laboratoire, mais très vulnérable aux raccourcis. Au milieu, la philosophie Ojha / BIOSIG : on prend deux géants visuels pré-entraînés — CLIP, qui comprend le sens global d&#x27;une image grâce au texte, et DINOv2, expert en géométrie et textures locales — et on ne touche à AUCUN de leurs paramètres. On pose juste un classifieur léger par-dessus. À droite, la philosophie GenD : on garde 99,97 % du géant gelé et on n&#x27;ajuste que ses minuscules boutons d&#x27;échelle internes (les LayerNorm, soit 0,0345 % des poids, moins d&#x27;un mégaoctet !), tout en recadrant le visage et en simulant flou et compression JPEG pendant l&#x27;entraînement. Question possible — « Pourquoi CLIP et DINOv2 ensemble ? » : CLIP excelle sur la cohérence sémantique globale, DINOv2 sur la finesse des textures faciales — leurs erreurs ne coïncident pas.">
+            <div class="s-head"><span class="pill">ACTE 2 · MÉTHODOLOGIE</span><h2>Réglage chirurgical de 0,03 % du modèle : garder la culture générale, gagner l&#x27;armure</h2></div>
+            <div class="pillars-3">
+                <div class="pillar-card pillar-crimson">
+                  <div class="pillar-top"><h3>CNN classique naïf</h3><span>Baseline 0 · ResNet-50</span></div>
+                  <div class="pillar-badge">100 % des poids (~23,5 M)</div>
+                  <ul><li>Images brutes 256×256, sans flou ni JPEG.</li><li>Apprend vite les raccourcis locaux.</li><li>Sert de témoin d&#x27;échec en conditions réelles.</li></ul>
+                </div>
+                <div class="pillar-card pillar-blue">
+                  <div class="pillar-top"><h3>Modèles fondation gelés</h3><span>Ojha (2023) &amp; BIOSIG exact</span></div>
+                  <div class="pillar-badge">0 % du backbone modifié</div>
+                  <ul><li>CLIP (sémantique) et DINOv2 (géométrie).</li><li>Simple frontière linéaire, RBF-SVC ou voisins.</li><li>Préserve toute la culture visuelle générale.</li></ul>
+                </div>
+                <div class="pillar-card pillar-emerald">
+                  <div class="pillar-top"><h3>Adaptation ultra-légère</h3><span>GenD / LN-Only (2025) &amp; Fusion</span></div>
+                  <div class="pillar-badge">0,0345 % des poids (&lt; 1 Mo)</div>
+                  <ul><li>Seules les normalisations LayerNorm bougent.</li><li>Recadrage visage + entraînements JPEG/flou.</li><li>Fusion 50/50 de CLIP et DINOv2 sans surcoût.</li></ul>
+                </div></div>
+            <div class="glossary-box">Repères :  Backbone = grand modèle pré-entraîné  ·  LayerNorm = réglage d&#x27;échelle interne  ·  RBF-SVC = frontière courbe légère  ·  Généralisation = réussir sur des données inédites.</div>
+            <div class="sowhat sowhat-bar"><span class="sw-tag">Et alors ?</span><p>Geler 99,97 % de CLIP et n&#x27;ajuster que ses réglages d&#x27;échelle (LayerNorm) évite l&#x27;« oubli catastrophique » : le modèle apprend à résister à la compression sans détruire ses repères visuels universels.</p></div><footer class="s-foot"><span>Détection de deepfakes GAN · HQReenact &amp; DF40</span><span>6 / 15</span></footer></section><section class="slide" data-slide="7" data-title="L&#x27;Étape 6 isole chaque choix et ajoute l&#x27;appariement FFHQ et le test DF40" data-notes="Voici le cœur expérimental des Étapes 6 et 6.5. Quand un résultat est surprenant, on ne devine pas : on change une seule variable à la fois. La colonne de gauche montre notre échelle causale : partir de ResNet-50 brut, ajouter les modèles gelés, puis ajouter le recadrage et les augmentations (A2), puis activer les LayerNorm seuls (A3), puis la perte complète GenD (A4), et enfin comparer à deux témoins — LoRA sur l&#x27;attention et le réentraînement total (NC) comme contrôle négatif. La colonne de droite résume les quatre renforts fidèles aux papiers ajoutés à l&#x27;Étape 6.5 : récupérer exactement les 4 200 vrais portraits FFHQ d&#x27;origine pour l&#x27;entraînement apparié (afin de montrer au modèle le vrai et le faux du même visage !), entraîner sur 5 générateurs des deux familles au lieu d&#x27;un seul, tester les dimensions exactes d&#x27;Ojha, et évaluer l&#x27;ensemble zéro-shot sur le jeu externe DF40 (2 000 images équilibrées, sans double recadrage, avec intervalles de confiance à 95 %). Question possible — « L&#x27;appariement FFHQ n&#x27;introduit-il aucune fuite ? » : vérifié automatiquement — les 4 200 vrais appariés ne touchent strictement que le split d&#x27;entraînement.">
+            <div class="s-head"><span class="pill">ACTE 2 · MÉTHODOLOGIE</span><h2>L&#x27;Étape 6 isole chaque choix et ajoute l&#x27;appariement FFHQ et le test DF40</h2></div>
+            <div class="two-blocks">
+              <div class="block-panel block-blue"><h3>Étape 6 — Échelle causale (1 variable à la fois)</h3><ul><li><strong>B0 · ResNet-50 brut</strong> — Mesure l&#x27;effondrement d&#x27;un CNN naïf sous dégradation.</li><li><strong>B1 / A1 · Gelés bruts</strong> — Reproduit exactement BIOSIG (SVC, RF-1000T) et Ojha.</li><li><strong>A2 · Gelé + crop/aug</strong> — Isole le seul effet du recadrage et des perturbations.</li><li><strong>A3 · LN-Only + CE</strong> — Teste l&#x27;adaptation légère sans perte hypersphérique.</li><li><strong>A4 · Full GenD</strong> — Ajoute alignement et uniformité sur la sphère L2.</li><li><strong>O1 / NC · Contrôles</strong> — LoRA Q/V (0,13 %) et réentraînement total (100 %).</li></ul></div>
+              <div class="block-panel block-purple"><h3>Étape 6.5 — 4 leviers fidèles aux articles &amp; Tier 5</h3><ul><li><strong>4 200 vrais FFHQ appariés</strong> — Exactes photos sources d&#x27;entraînement (100 % match, 0 fuite vers val/test).</li><li><strong>5 générateurs multi-familles</strong> — 4 warping + HyperReenact ensemble vers LIA inédit (1 fold).</li><li><strong>Représentations Ojha exactes</strong> — 768d projeté, 1024d CLS, multi-couches (L12+18+24) + SLERP.</li><li><strong>Benchmark externe DF40</strong> — n = 2 000 images (512 px, sans double recadrage), IC bootstrap 95 %.</li></ul></div>
+            </div>
+            <div class="glossary-box">Repères :  CE = erreur classique  ·  LoRA = petits adaptateurs d&#x27;attention  ·  SLERP = mélange géométrique  ·  RF-1000T = 1 000 arbres  ·  Bootstrap = marge d&#x27;incertitude 95 %.</div>
+            <div class="sowhat sowhat-bar"><span class="sw-tag">Et alors ?</span><p>Grâce à cette double rigueur (56 modèles-folds testés sur DF40, 34 méthodes uniques), chaque amélioration ou perte de score s&#x27;explique par une cause chiffrée plutôt que par une intuition.</p></div><footer class="s-foot"><span>Détection de deepfakes GAN · HQReenact &amp; DF40</span><span>7 / 15</span></footer></section><section class="slide" data-slide="8" data-title="Sous compression JPEG, l&#x27;adaptation légère réduit l&#x27;erreur par 6,5× à 10×" data-notes="Passons aux résultats concrets. Imaginez qu&#x27;une image circule sur les réseaux sociaux : elle est automatiquement recompressée en JPEG. Sur ce graphique, les barres grises représentent l&#x27;erreur sur image propre ; les barres colorées montrent l&#x27;erreur sur la même image compressée en JPEG qualité 40, avec l&#x27;alarme verrouillée sans réajustement. Le résultat est sans appel : en haut, ResNet-50 explose à 50,5 % d&#x27;erreur — il classe presque toutes les vraies photos comme fausses ! Les modèles gelés sans entraînement au JPEG (Ojha et BIOSIG) perdent aussi fortement (26 à 33 %). En bas, notre champion A3 (LayerNorm seuls + recadrage + augmentations) divise l&#x27;erreur par 10 par rapport à ResNet-50 et par 6,5 par rapport à Ojha linéaire (5,04 %). Détail scientifiquement précieux : A3 fait mieux que la version complète Full GenD (7,79 %), preuve qu&#x27;à cette taille de dataset, la simplicité gagne. Question possible — « Pourquoi l&#x27;erreur propre monte-t-elle un peu (0,12 % → 2,58 %) pour A3 ? » : parce que A3 n&#x27;a plus le droit de tricher sur le flou natif et le décor.">
+            <div class="s-head"><span class="pill">ACTE 3 · RÉSULTATS CLÉS</span><h2>Sous compression JPEG, l&#x27;adaptation légère réduit l&#x27;erreur par 6,5× à 10×</h2></div>
+            <div class="grid-fig-right">
+              <div class="col-img">
+                <img src="figures/fig04_echelle_causale_jpeg_fr.png" alt="Sous compression JPEG, l&#x27;adaptation légère réduit l&#x27;erreur par 6,5× à 10×" />
+                <div class="fig-cap">Même split cross-family (2 folds), seuil verrouillé sur la validation propre.</div>
+              </div>
+              <div class="col-text">
+                <ul class="clean-list"><li><span class="b-key">ResNet-50 s&#x27;effondre</span><span class="b-txt">50,5 % d&#x27;erreur (97,6 % de fausses alertes) : hasard pur.</span></li><li><span class="b-key">Gelés bruts fragiles</span><span class="b-txt">Ojha linéaire : 33,0 % ; BIOSIG SVC : 26,3 %.</span></li><li><span class="b-key">Champion A3 LN-Only</span><span class="b-txt">5,04 % d&#x27;erreur (3,75 % fausses alertes) avec 0,0345 % réglés.</span></li></ul>
+                <div class="sowhat"><span class="sw-tag">Et alors ?</span><p>L&#x27;essentiel du gain de GenD en petit régime vient du recadrage, des entraînements compressés et des LayerNorms : la version simplifiée A3 bat même Full GenD (5,04 % contre 7,79 %).</p></div>
+              </div>
+            </div><footer class="s-foot"><span>Détection de deepfakes GAN · HQReenact &amp; DF40</span><span>8 / 15</span></footer></section><section class="slide" data-slide="9" data-title="La fusion par rang sauve les modèles gelés (3,67 % JPEG) ; le réentraînement total échoue" data-notes="Deux résultats majeurs se répondent sur cette diapositive. À gauche, nous avons testé une astuce post-hoc totalement gratuite (zéro entraînement GPU) : au lieu de moyenner les scores bruts de CLIP et DINOv2 — qui n&#x27;ont pas la même échelle sous compression — on combine leurs classements relatifs (fusion par rang 50/50). Regardez les barres vertes : sur BIOSIG RBF-SVC, l&#x27;erreur JPEG s&#x27;écroule de 15,6 % à 3,67 % (2,5 % de fausses alertes seulement), le flou fort reste à 2,17 % et l&#x27;image réduite à 64 pixels descend à 1,96 % ! À droite, c&#x27;est notre contrôle négatif : que se passe-t-il si on débloque 100 % de CLIP (304 millions de paramètres) ? Sur le fold le plus difficile, l&#x27;erreur de validation bondit de 0,33 % à l&#x27;époque 1 jusqu&#x27;à 21,0 % à l&#x27;époque 4. Question possible — « Alors pourquoi le contrôle négatif affiche-t-il de bons scores en test ? » : uniquement parce que notre arrêt automatique (early stopping) a sauvegardé l&#x27;époque 1, quand les poids étaient encore presque gelés !">
+            <div class="s-head"><span class="pill">ACTE 3 · RÉSULTATS CLÉS</span><h2>La fusion par rang sauve les modèles gelés (3,67 % JPEG) ; le réentraînement total échoue</h2></div>
+            <div class="top-img-wrap">
+              <img src="figures/fig05_robustesse_degradations_fr.png" alt="La fusion par rang sauve les modèles gelés (3,67 % JPEG) ; le réentraînement total échoue" />
+            </div>
+            <div class="mini-bullet-row" style="grid-template-columns:repeat(3,1fr);"><div class="mini-bullet"><strong>Fusion par rang gratuite</strong><span>BIOSIG SVC CLIP+DINOv2 : 3,67 % JPEG, 2,17 % flou, 1,96 % 64 px.</span></div><div class="mini-bullet"><strong>Sans réentraînement GPU</strong><span>Remplace la moyenne brute (15,6 % → 3,67 % sous JPEG).</span></div><div class="mini-bullet"><strong>Oubli catastrophique prouvé</strong><span>Tout réentraîner dégrade la validation de 0,33 % à 21,0 %.</span></div></div>
+            <div class="sowhat sowhat-bar"><span class="sw-tag">Et alors ?</span><p>À gauche, combiner le rang des scores de deux IA gelées efface presque la dérive de seuil ; à droite, modifier 100 % des poids fait exploser l&#x27;erreur dès l&#x27;époque 2 — justifiant le gel à 99,97 %.</p></div><footer class="s-foot"><span>Détection de deepfakes GAN · HQReenact &amp; DF40</span><span>9 / 15</span></footer></section><section class="slide" data-slide="10" data-title="DINOv2 se focalise sur le visage (×3 vs Phase 1) ; LoRA recentre CLIP" data-notes="Nous voulions être sûrs que nos meilleurs scores ne venaient pas encore de l&#x27;arrière-plan. Pendant l&#x27;analyse, nous avons d&#x27;abord corrigé un piège géométrique : sur une image déjà recadrée autour du visage, une boîte fixe de 58 % coupe le front et le menton et compte 43 % du visage comme du « bord » ! Nous utilisons donc le ratio C/B normalisé par la surface : en dessous de 1,00×, le modèle regarde trop le décor ; au-dessus de 1,00×, il regarde vraiment le visage. Les résultats sont limpides : DINOv2 (en vert) vise clairement le visage (1,14× à 1,25×, trois fois mieux que le 0,40× de la Phase 1). En revanche, CLIP LN-Only entraîné sur warping → latent reste à 0,77× : ses boutons d&#x27;échelle ne modifient pas les poids d&#x27;attention ! Activer LoRA sur les projections Q et V corrige en partie ce biais (0,94× en couche finale, soit -4,9 points d&#x27;énergie périphérique, et 1,11× en couche 12). Question possible — « LoRA bat-il LN-Only sur la performance ? » : pas en score global (9,83 % vs 5,04 % sous JPEG), car il adapte plus de paramètres sur un petit dataset.">
+            <div class="s-head"><span class="pill">ACTE 3 · RÉSULTATS CLÉS</span><h2>DINOv2 se focalise sur le visage (×3 vs Phase 1) ; LoRA recentre CLIP</h2></div>
+            <div class="top-img-wrap">
+              <img src="figures/fig06_attention_faciale_patchcam_fr.png" alt="DINOv2 se focalise sur le visage (×3 vs Phase 1) ; LoRA recentre CLIP" />
+            </div>
+            <div class="mini-bullet-row" style="grid-template-columns:repeat(3,1fr);"><div class="mini-bullet"><strong>Piège de mesure résolu</strong><span>Recadrer à 1,3× change la surface : C/B = 1,00× est neutre.</span></div><div class="mini-bullet"><strong>DINOv2 ancré sur le visage</strong><span>Atteint 1,14× à 1,25× (contre 0,40× en Phase 1 : ×3 mieux).</span></div><div class="mini-bullet"><strong>Limite résiduelle de CLIP</strong><span>LN-Only garde 0,77× (bords) ; LoRA Q/V remonte à 0,94× / 1,11×.</span></div></div>
+            <div class="sowhat sowhat-bar"><span class="sw-tag">Et alors ?</span><p>Normaliser par la surface corrige un faux paradoxe et confirme une vraie limite architecturale : seul le réglage de l&#x27;attention (LoRA Q/V) déplace physiquement le regard de CLIP vers le visage.</p></div><footer class="s-foot"><span>Détection de deepfakes GAN · HQReenact &amp; DF40</span><span>10 / 15</span></footer></section><section class="slide" data-slide="11" data-title="Face au papier HQReenact : parité en intra-domaine, prudence entre niveaux" data-notes="Passons à la confrontation honnête avec le papier d&#x27;origine du dataset HQReenact (BIOSIG 2026). Il est essentiel de ne jamais comparer des pommes et des oranges : le papier travaille sur des images upscalées 1024×1024 par GPEN1024 (avec les 361 rendus ratés HyperReenact supprimés), tandis que nous travaillons sur les sorties brutes 256×256. Nous avons donc rangé toutes les expériences en cinq niveaux de difficulté. Au niveau 1 (générateurs vus), notre reproduction exacte retrouve exactement les chiffres du papier (moins de 0,4 % d&#x27;erreur). Aux niveaux 2 et 3, nous comblons des angles morts du papier : générateurs jamais vus et compression sévère. Au niveau 4, les détecteurs SOTA Effort (5,03 %) et DeiTFake (40,85 %) n&#x27;ont jamais vu HQReenact — impossible de dire qu&#x27;on les « bat » sur nos tests internes. Enfin, au niveau 5 (sortir de HQReenact vers DF40), la hiérarchie est identique : CLIP écrase DINOv2. Question possible — « Pourquoi nos erreurs DF40 (13,1 %) sont-elles plus basses que celles du papier (29,1 %) ? » : car df40_val_hf est un échantillon léger de 2 000 images déjà recadrées et que nos images brutes évitent le décalage GPEN1024.">
+            <div class="s-head"><span class="pill">ACTE 4 · DATASET ORIGINAL</span><h2>Face au papier HQReenact : parité en intra-domaine, prudence entre niveaux</h2></div>
+            <div class="top-img-wrap">
+              <img src="figures/fig07_comparaison_5_niveaux_biosig_fr.png" alt="Face au papier HQReenact : parité en intra-domaine, prudence entre niveaux" />
+            </div>
+            <div class="mini-bullet-row" style="grid-template-columns:repeat(4,1fr);"><div class="mini-bullet"><strong>Niveau 1 : parité exacte</strong><span>CLIP SVC : 0,00 % vs 0,19 % papier ; DINOv2 : 0,39 % vs 0,03 %.</span></div><div class="mini-bullet"><strong>Niveaux 2–3 : valeur ajoutée</strong><span>Outils inédits et stress tests JPEG/flou absents du papier.</span></div><div class="mini-bullet"><strong>Niveau 4 : repère zéro-shot</strong><span>Effort (5,03 %) et DeiTFake (40,85 %) ont 0 image HQReenact.</span></div><div class="mini-bullet"><strong>Niveau 5 : même hiérarchie</strong><span>CLIP domine largement DINOv2 sur DF40 dans les deux études.</span></div></div>
+            <div class="sowhat sowhat-bar"><span class="sw-tag">Et alors ?</span><p>Comparer nos 0,17 % intra-HQ aux 5,03 % zéro-shot d&#x27;Effort serait trompeur : seul ce classement par niveau garantit une comparaison scientifique équitable avec le papier original.</p></div><footer class="s-foot"><span>Détection de deepfakes GAN · HQReenact &amp; DF40</span><span>11 / 15</span></footer></section><section class="slide" data-slide="12" data-title="Sur le dataset externe DF40, les modèles gelés dominent — mais l&#x27;Étape 6.5 rattrape l&#x27;écart" data-notes="Voici la diapositive la plus honnête et la plus importante de toute la présentation. Nous avons évalué tous nos modèles zéro-shot sur 2 000 visages externes de DF40 — couvrant d&#x27;autres familles comme le face-swapping, la diffusion et l&#x27;édition faciale. Fait crucial : nous avons corrigé le recadrage externe pour qu&#x27;aucun modèle ne subisse de double zoom (external_face_crop_applied = False partout). Verdict sans détour : ce sont les modèles CLIP totalement gelés qui gagnent la médaille d&#x27;or — BIOSIG RBF-SVC (13,12 %) et Ojha linéaire (13,58 %, intervalles largement confondus). Sur DINOv2, Ojha linéaire (26,0 %) bat même les deux classifieurs du papier (28,0 % et 29,9 %). À l&#x27;inverse, nos premiers modèles GenD et A3 entraînés sur 1 à 4 outils de reenactment reculent autour de 19,3 % et souffrent d&#x27;une forte dérive de seuil (40 à 49 % d&#x27;erreur à seuil figé). Bonne nouvelle finale : dès l&#x27;Étape 6.5, en combinant 5 générateurs et les vrais appariés FFHQ (en violet), E2 remonte à 13,90 % et P3 à 14,70 % ! Question possible — « Est-ce que GenD était mal codé ? » : non, nos ablations prouvent que c&#x27;est un vrai phénomène de spécialisation sur petit dataset.">
+            <div class="s-head"><span class="pill">ACTE 4 · DATASET ORIGINAL</span><h2>Sur le dataset externe DF40, les modèles gelés dominent — mais l&#x27;Étape 6.5 rattrape l&#x27;écart</h2></div>
+            <div class="grid-fig-right">
+              <div class="col-img">
+                <img src="figures/fig08_confrontation_df40_tier5_fr.png" alt="Sur le dataset externe DF40, les modèles gelés dominent — mais l&#x27;Étape 6.5 rattrape l&#x27;écart" />
+                <div class="fig-cap">Test externe zéro-shot sur df40_val_hf (n = 2 000, 1 000 bootstrap IC 95 %, sans double recadrage).</div>
+              </div>
+              <div class="col-text">
+                <ul class="clean-list"><li><span class="b-key">Podium 100 % gelé</span><span class="b-txt">BIOSIG SVC : 13,12 % ; Ojha LP : 13,58 % (IC qui se recoupent).</span></li><li><span class="b-key">GenD seul en retrait</span><span class="b-txt">19,32 % (Full GenD) et 19,38 % (A3) en cross-family.</span></li><li><span class="b-key">Rattrapage Étape 6.5</span><span class="b-txt">E2 SVC 13,90 % et P3 LN-Only 14,70 % (5 générateurs*).</span></li></ul>
+                <div class="sowhat"><span class="sw-tag">Et alors ?</span><p>Notre reproduction d&#x27;Ojha est un franc succès (statistiquement égale à BIOSIG SVC sur CLIP et devant sur DINOv2), mais un GenD adapté sur peu d&#x27;outils perd en généralisation externe tant qu&#x27;il n&#x27;est pas diversifié.</p></div>
+              </div>
+            </div><footer class="s-foot"><span>Détection de deepfakes GAN · HQReenact &amp; DF40</span><span>12 / 15</span></footer></section><section class="slide" data-slide="13" data-title="Pourquoi GenD perdait sur DF40 — et comment l&#x27;Étape 6.5 réconcilie les deux mondes" data-notes="Pourquoi nos premiers modèles GenD perdaient-ils face à BIOSIG sur DF40 ? Nous avons vérifié trois hypothèses : d&#x27;abord, le prétraitement crop/aug seul coûte déjà cher sur DF40 (A2 gelé + crop/aug grimpe à 23,65 % contre 13,58 % pour Ojha brut). Ensuite, même sans crop ni augmentation, adapter les LayerNorms sur seulement 1 à 4 générateurs de reenactment (A4-raw : 23,02 %) spécialise CLIP sur ce seul sous-domaine au détriment du face-swap et de la diffusion de DF40 ! L&#x27;effet taille est flagrant : LoRA Q/V obtient 16,1 % sur DF40 entraîné sur 4 outils, contre 26,2 % sur 1 seul. Enfin, l&#x27;appariement FFHQ + SLERP seul (P1) améliore un peu le propre et DF40 (19,32 % → 18,70 %) mais dégrade le flou (10,04 % → 13,67 %). Ce graphique Pareto montre la solution : les modèles de l&#x27;Étape 6.5 (en vert, sur 5 générateurs*) combinent enfin les deux qualités : très robustes au JPEG (3 à 5,3 %) et très forts sur DF40 (13,9 à 15,3 %). Question possible — « Attention, ces points verts sont sur 1 seul fold ? » : oui, exactement ! C&#x27;est indiqué par l&#x27;astérisque et c&#x27;est une limite que nous assumons à la slide suivante.">
+            <div class="s-head"><span class="pill">ACTE 4 · DATASET ORIGINAL</span><h2>Pourquoi GenD perdait sur DF40 — et comment l&#x27;Étape 6.5 réconcilie les deux mondes</h2></div>
+            <div class="grid-fig-right">
+              <div class="col-img">
+                <img src="figures/fig09_compromis_robustesse_vs_df40_fr.png" alt="Pourquoi GenD perdait sur DF40 — et comment l&#x27;Étape 6.5 réconcilie les deux mondes" />
+                <div class="fig-cap">Compromis 2D : erreur JPEG q40 à seuil figé (axe X) vs erreur externe DF40 D-EER (axe Y). *5-gen = 1 fold vers LIA.</div>
+              </div>
+              <div class="col-text">
+                <ul class="clean-list"><li><span class="b-key">Spécialisation étroite</span><span class="b-txt">Adapter CLIP sur 1 à 4 outils dégrade DF40 (13,6 % → 23,0 % même brut).</span></li><li><span class="b-key">Effet volume clair</span><span class="b-txt">Sur 4 outils, LoRA score 16,1 % ; sur 1 seul, il chute à 26,2 %.</span></li><li><span class="b-key">Zone idéale atteinte*</span><span class="b-txt">E2 [SVC], E1 [LP] et P3 cumulent &lt; 5,5 % JPEG et &lt; 15,5 % DF40.</span></li></ul>
+                <div class="sowhat"><span class="sw-tag">Et alors ?</span><p>On ne doit plus choisir entre robustesse compression et transfert externe : enrichir un modèle sobre avec 5 générateurs variés, des vrais appariés et des augmentations place les modèles dans la zone verte.</p></div>
+              </div>
+            </div><footer class="s-foot"><span>Détection de deepfakes GAN · HQReenact &amp; DF40</span><span>13 / 15</span></footer></section><section class="slide" data-slide="14" data-title="Quatre limites claires et une feuille de route réaliste pour la suite" data-notes="Pour rester pleinement rigoureux, cette diapositive met face à face nos quatre limites mesurées et nos quatre pistes d&#x27;amélioration priorisées. Priorité numéro 1 : la dérive de seuil en transfert externe. Sur DF40, le classement (D-EER) de P3 est excellent à 14,7 %, mais avec son seuil figé sur HQReenact, il déclenche 70 % de fausses alertes (39 % d&#x27;erreur globale) ! La fusion par rang ou un recalibrage sans étiquette sur un petit lot du nouveau domaine corrige déjà ce problème. Deuxième priorité : nos meilleurs résultats Étape 6.5 reposent sur un seul fold (5 outils vers LIA, 300 images de test) — il faudra le généraliser aux 6 outils et télécharger DFF pour compléter le niveau 5 du papier original. Troisième point : nettoyer ou isoler les ~6,5 % de rendus corrompus HyperReenact. Quatrième point : renforcer la tolérance au flou fort (où E3 multi-couches monte à 31 % d&#x27;erreur) et étendre le benchmark aux images générées par modèles de diffusion récents. Question possible — « Si vous ne deviez lancer qu&#x27;une seule action demain ? » : évaluer E2 et P3 en validation croisée complète 6 folds + DFF avec calibration de seuil dédiée.">
+            <div class="s-head"><span class="pill">ACTE 5 · LIMITES &amp; PERSPECTIVES</span><h2>Quatre limites claires et une feuille de route réaliste pour la suite</h2></div>
+            <div class="lim-grid"><div class="lim-row"><div class="lim-left"><strong>1. Dérive de seuil externe</strong><span>Sur DF40, l&#x27;erreur à seuil figé grimpe (39–49 % sur GenD/A3) à cause des faux positifs (70–90 %).</span></div><div class="lim-arrow">→</div><div class="lim-right"><span class="prio-tag">P1 · Calibration cible</span><span>Normalisation par rang et recalibrage léger sur petit lot cible non étiqueté.</span></div></div><div class="lim-row"><div class="lim-left"><strong>2. Un seul fold multi-familles</strong><span>Les champions Étape 6.5 (E2, P3) sont validés sur 5 outils → LIA (1 fold, n=300).</span></div><div class="lim-arrow">→</div><div class="lim-right"><span class="prio-tag">P1 · Validation 6 folds</span><span>Étendre le protocole 5 générateurs + apparié aux 6 outils + ajouter un jeu DFF.</span></div></div><div class="lim-row"><div class="lim-left"><strong>3. Bruit natif HyperReenact</strong><span>6,3 % train / 6,7 % test sont des images corrompues (bruit gris), absentes du papier nettoyé.</span></div><div class="lim-arrow">→</div><div class="lim-right"><span class="prio-tag">P2 · Filtrage qualité</span><span>Détecter et séparer automatiquement les rendus corrompus pour isoler les vrais visages.</span></div></div><div class="lim-row"><div class="lim-left"><strong>4. Compromis flou &amp; attention</strong><span>E3 [LP] souffre sous flou (31,0 % Err ; 23,7 % en SVC) ; CLIP LN-Only reste à 0,77× en w2l.</span></div><div class="lim-arrow">→</div><div class="lim-right"><span class="prio-tag">P2 · Diversification</span><span>Ajouter flou fort + détecteur facial adaptatif et tester sur des vidéos réelles / diffusion.</span></div></div></div>
+            <div class="sowhat sowhat-bar"><span class="sw-tag">Et alors ?</span><p>Aucun résultat n&#x27;est définitif tant que le seuil externe et la diversité des jeux de test ne sont pas sécurisés : la priorité n°1 est la calibration en production et la validation sur plusieurs datasets externes (DF40 + DFF).</p></div><footer class="s-foot"><span>Détection de deepfakes GAN · HQReenact &amp; DF40</span><span>14 / 15</span></footer></section><section class="slide slide-dark" data-slide="15" data-title="Quatre leçons durables pour détecter les deepfakes avec rigueur" data-notes="Pour conclure, si vous ne deviez retenir que quatre idées de ce projet : Un : méfiez-vous toujours des scores parfaits au démarrage — c&#x27;est notre audit initial qui a sauvé la crédibilité de l&#x27;étude. Deux : les modèles fondation gelés restent redoutablement efficaces pour sortir de son domaine d&#x27;entraînement — notre reproduction d&#x27;Ojha égale exactement la référence BIOSIG sur DF40. Trois : en régime de données limité, la chirurgie légère (0,0345 % des paramètres) et les bonnes augmentations écrasent à la fois ResNet-50 et le réentraînement total. Quatre : la vraie percée vient du duo diversité des générateurs + vrais portraits appariés + calibration du seuil. Notre recommandation concrète pour un déploiement réaliste est écrite en bas : combiner un socle sobre (E2 ou P3), une fusion par rang CLIP+DINOv2 et un suivi de la dérive de seuil. Je vous remercie et je suis ravi de répondre à toutes vos questions. Question possible — « Quel modèle déployer dès demain si vous n&#x27;en gardez qu&#x27;un ? » : si la priorité est le transfert vers des domaines inconnus, CLIP gelé + fusion par rang ; si l&#x27;on maîtrise 5 générateurs et l&#x27;appariement FFHQ, E2 ou P3 avec calibration du seuil cible.">
+            <div class="closing-wrap">
+              <div class="pill pill-dark">ACTE 5 · CONCLUSION</div>
+              <h2 class="closing-title">Quatre leçons durables pour détecter les deepfakes avec rigueur</h2>
+              <div class="take-grid"><div class="take-card take-crimson"><div class="take-num">01</div><h3>Douter des « 100 % »</h3><p>Un test facile masque toujours un raccourci (netteté 98,1 %, décor 83 %, faux ratés 40 %).</p></div><div class="take-card take-blue"><div class="take-num">02</div><h3>Geler protège la généralisation</h3><p>Ojha CLIP gelé égale BIOSIG sur DF40 (13,58 % vs 13,12 %) et bat le papier sur DINOv2.</p></div><div class="take-card take-emerald"><div class="take-num">03</div><h3>La sobriété bat la force brute</h3><p>Ajuster 0,0345 % + aug divise l&#x27;erreur JPEG par 10× ; tout réentraîner provoque l&#x27;oubli.</p></div><div class="take-card take-purple"><div class="take-num">04</div><h3>Diversifier réconcilie les objectifs</h3><p>5 générateurs + vrais FFHQ appariés réunissent robustesse JPEG (3,0–5,3 %) et DF40 (13,9–15,3 %).</p></div></div>
+              <div class="rec-banner">Recommandation opérationnelle :  Privilégier un détecteur sobre CLIP (E2 Ojha + Aug + Apparié ou P3 LN-Only + Apparié) couplé à une fusion par rang CLIP+DINOv2 (3,67 % JPEG, 2,17 % flou, 1,96 % 64 px) et une calibration du seuil cible.</div>
+              <p class="closing-cta">Merci pour votre attention — place aux questions et à la discussion critique.</p>
+            </div><footer class="s-foot"><span>Détection de deepfakes GAN · HQReenact &amp; DF40</span><span>15 / 15</span></footer></section>
+  </main>
+
+  <nav class="controls">
+    <button id="prevBtn">← Préc.</button>
+    <div class="progress"><div class="progress-bar" id="pBar"></div></div>
+    <span id="counter">1 / 15</span>
+    <button id="nextBtn">Suiv. →</button>
+    <button id="notesBtn">Notes [S]</button>
+    <button id="ovBtn">Plan [O]</button>
+    <button id="fsBtn">Plein écran [F]</button>
+  </nav>
+
+  <aside class="notes-drawer" id="notesDrawer">
+    <h4 id="notesTitle">Notes présentateur — Slide 1</h4>
+    <p id="notesBody"></p>
+  </aside>
+
+  <div class="overview" id="overview">
+    <div style="max-width:1280px;margin:0 auto;display:flex;justify-content:space-between;align-items:center;color:#FFF;">
+      <h3>Plan complet — 15 diapositives</h3>
+      <button onclick="toggleOverview()" style="background:#334155;color:#FFF;border:none;padding:6px 14px;border-radius:6px;cursor:pointer;">Fermer [Échap]</button>
+    </div>
+    <div class="ov-grid" id="ovGrid"></div>
+  </div>
+
+<script>
+  const slides = Array.from(document.querySelectorAll('.slide'));
+  const total = slides.length;
+  let idx = 0;
+
+  const pBar = document.getElementById('pBar');
+  const counter = document.getElementById('counter');
+  const notesDrawer = document.getElementById('notesDrawer');
+  const notesTitle = document.getElementById('notesTitle');
+  const notesBody = document.getElementById('notesBody');
+  const overview = document.getElementById('overview');
+  const ovGrid = document.getElementById('ovGrid');
+
+  slides.forEach((s, i) => {
+    const btn = document.createElement('button');
+    btn.className = 'ov-item';
+    btn.innerHTML = `<div class="ov-num">Slide ${i+1}</div><div class="ov-t">${s.dataset.title}</div>`;
+    btn.onclick = () => { show(i); toggleOverview(false); };
+    ovGrid.appendChild(btn);
+  });
+
+  function show(i) {
+    idx = Math.max(0, Math.min(total - 1, i));
+    slides.forEach((s, k) => s.classList.toggle('active', k === idx));
+    Array.from(ovGrid.children).forEach((b, k) => b.classList.toggle('current', k === idx));
+    counter.textContent = `${idx + 1} / ${total}`;
+    pBar.style.width = `${((idx + 1) / total) * 100}%`;
+    notesTitle.textContent = `Notes présentateur — Slide ${idx + 1} / ${total}`;
+    notesBody.textContent = slides[idx].dataset.notes || '';
+  }
+  function toggleNotes() { notesDrawer.classList.toggle('open'); }
+  function toggleOverview(force) {
+    if (typeof force === 'boolean') overview.classList.toggle('open', force);
+    else overview.classList.toggle('open');
+  }
+  function toggleFS() {
+    if (!document.fullscreenElement) document.documentElement.requestFullscreen?.();
+    else document.exitFullscreen?.();
+  }
+
+  document.getElementById('prevBtn').onclick = () => show(idx - 1);
+  document.getElementById('nextBtn').onclick = () => show(idx + 1);
+  document.getElementById('notesBtn').onclick = toggleNotes;
+  document.getElementById('ovBtn').onclick = () => toggleOverview();
+  document.getElementById('fsBtn').onclick = toggleFS;
+
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'ArrowRight' || e.key === ' ' || e.key === 'PageDown') { e.preventDefault(); show(idx + 1); }
+    else if (e.key === 'ArrowLeft' || e.key === 'PageUp') { e.preventDefault(); show(idx - 1); }
+    else if (e.key.toLowerCase() === 's') toggleNotes();
+    else if (e.key.toLowerCase() === 'o') toggleOverview();
+    else if (e.key.toLowerCase() === 'f') toggleFS();
+    else if (e.key === 'Escape') toggleOverview(false);
+  });
+  show(0);
+</script>
+</body>
+</html>
